@@ -1,6 +1,6 @@
 # Topic monitor: raw CDR, and where C++ would actually help
 
-Decision: keep a Python subscriber, switch it to raw CDR bytes, and carry those bytes in one `postMessage` of an `ArrayBuffer`. Decode and draw in the webview. Do not ship a C++ binary, and do not make a localhost WebSocket the data path.
+Decision: stay on a Python subscriber unless a profile shows that its copy or the GIL is the limit. Switch it to raw CDR bytes, and carry those bytes in one `postMessage` of an `ArrayBuffer`. Decode and draw in the webview. Do not make a localhost WebSocket the data path. A C++ helper is only the later step, and only on this same path.
 
 The subscriber, whether `rclcpp` `GenericSubscription` or `rclpy` with `raw=True`, only has to move the middleware's serialized buffer. It must not turn that buffer into JSON, YAML, base64, or a JavaScript object. Pretty-printing one message is a separate click, not a per-frame step.
 
@@ -43,7 +43,7 @@ Cells if you prebuild: Humble, Jazzy, Kilted, Rolling, times Linux x64, Linux ar
 
 Building on first use with colcon avoids the matrix and needs a compiler, the ROS dev packages, and a long first subscribe. On a stock Windows install that compiler often is not there.
 
-[`foxglove_bridge`](https://index.ros.org/p/foxglove_bridge/) is already this C++ program. It subscribes natively and sends CDR in a binary WebSocket frame (`0x01`, then subscription id, timestamp, and payload) ([protocol](https://github.com/foxglove/ws-protocol/blob/main/docs/spec.md)). `sudo apt install ros-$ROS_DISTRO-foxglove-bridge` exists for supported distros and Rolling. Foxglove's own docs say distros older than Humble need a source build. Apt packages lag the upstream repo. There is no equivalent first-class Windows or macOS apt package. If a C++ subscriber is ever justified, launch that package. Do not write or bundle another one.
+Those costs are why the helper stays Python until a profile says otherwise. They are also the cost of the C++ step below, if that profile ever says the Python copy is the ceiling. The C++ program in that step is a small `rclcpp` `GenericSubscription` process owned by this repo. It writes the same untouched CDR bytes to the extension host. It does not add a second transport.
 
 ## How the bytes reach the webview
 
@@ -61,7 +61,7 @@ Use `postMessage` as the only data path. One message per frame, body is the CDR 
 
 ## WASM and the GPU, without building a JavaScript object
 
-[`@foxglove/rosmsg2-serialization`](https://github.com/foxglove/rosmsg2-serialization) `MessageReader.readMessage` fully deserializes into plain objects and typed arrays. It is the right library for an on-demand "show me this message" action. It is the wrong hot path, because that deserialization is the JS-object conversion this design is trying to delete.
+The on-demand "show me this message" action uses a small CDR decoder in this repo, driven by the message definition fetched once for that type. The other option is the existing Python subscriber expanding that one message. Neither belongs on the preview path. A full decode into a JavaScript object is the conversion this design is trying to keep off the hot path.
 
 For `sensor_msgs/Image`, `CompressedImage`, `PointCloud2`, `LaserScan`, and `OccupancyGrid`, CDR is a short header plus one primitive array. A walker only has to skip the encapsulation header and return a pointer and length into the existing `ArrayBuffer`. That is microseconds in JavaScript. The previous point-field benchmark is the case where WASM earns its place: 200k xyz+rgb points took 7.0 ms in a JS `DataView` loop and 0.67 ms in WASM. Have that kernel write a packed GPU buffer, or skip it and let a vertex shader read the point step from the raw bytes.
 
@@ -90,7 +90,7 @@ The next large drop is the 6.7 ms swizzle and any Python work that still builds 
 ## Staged path
 
 1. Python subscriber, `raw=True`, one process, QoS matching as it works today. Each preview frame is one `ArrayBuffer` `postMessage`. Delete JSON and summaries from that path. Keep `ros2 topic echo` as the fallback if `rclpy` will not start.
-2. In the webview, slice the CDR payload and draw it. WebGL2 shaders for images and grids. The existing WebGPU cloud path, fed from the raw point buffer. WASM only for the point-field pack if a shader cannot see the layout. Text decode of a single message stays behind an expand action.
-3. Stop, unless a profile on a real robot shows the Python `bytes` copy or the GIL at the rate you care about. The upgrade is `ros-$ROS_DISTRO-foxglove-bridge` from apt, with the extension host forwarding the binary WebSocket frames. Still one `postMessage` into the webview. No custom binary, no VSIX matrix, no Windows or macOS signing story.
+2. In the webview, slice the CDR payload and draw it. WebGL2 shaders for images and grids. The existing WebGPU cloud path, fed from the raw point buffer. WASM only for the point-field pack if a shader cannot see the layout. Text for a single message stays behind an expand action, using the in-repo CDR decoder or one Python expansion of that message.
+3. Stop, unless a profile on a real robot shows the Python `bytes` copy or the GIL at the rate you care about. The upgrade is a small project-owned `rclcpp` `GenericSubscription` helper. It emits the same raw CDR buffer, and the extension host still delivers one `ArrayBuffer` `postMessage`. Expect the distro and platform matrix, ABI rebuilds, and Windows and macOS signing described above. Do not start that work before the profile exists.
 
 Do not add a direct WebSocket beside `postMessage`. It only deletes the host copy on a local desktop, and it fails for the remote layouts this extension already supports.
