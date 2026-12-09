@@ -160,7 +160,8 @@ class PointCloudViewer implements PointCloudPreview {
         if (!this.disposed && this.device === device) { this.fail(`WebGPU device lost: ${info.message || info.reason}. Close and reopen this topic to retry.`); }
       });
       device.addEventListener("uncapturederror", event => this.fail(`WebGPU: ${event.error.message}`), { signal: this.abort.signal });
-      this.context = this.canvas.getContext("webgpu") ?? undefined;
+      // getContext("webgpu") is typed as a generic rendering context in the DOM lib.
+      this.context = (this.canvas.getContext("webgpu") as unknown as GPUCanvasContext | null) ?? undefined;
       if (!this.context) { throw new Error("A WebGPU canvas could not be created."); }
       const format = navigator.gpu.getPreferredCanvasFormat();
       this.context.configure({ device, format, alphaMode: "opaque" });

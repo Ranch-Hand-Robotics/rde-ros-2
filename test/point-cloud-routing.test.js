@@ -32,12 +32,16 @@ function harness() {
     calls.push({ executable, args, options, child });
     return child;
   } };
+  const python = { resolveRosPython: async () => 'ros-python' };
   const transport = load('../out/src/ros/ros2/image-subscription', {
-    '../../extension': extension, '../python': { resolveRosPython: async () => 'ros-python' },
-    child_process: childProcess,
+    '../../extension': extension, '../python': python, child_process: childProcess,
+  });
+  const generic = load('../out/src/ros/ros2/generic-subscription', {
+    '../../extension': extension, '../python': python, child_process: childProcess,
   });
   const monitor = load('../out/src/ros/ros2/topic-monitor', {
-    '../../extension': extension, './image-subscription': transport, child_process: childProcess,
+    '../../extension': extension, './image-subscription': transport, './generic-subscription': generic,
+    child_process: childProcess,
   });
   const panel = { reveal() {}, dispose() {}, onDidDispose() {}, webview: {
     cspSource: 'test:', html: '', asWebviewUri: uri => uri,
@@ -136,12 +140,16 @@ test('routing switches cleanly between binary sensors and ordinary YAML and disp
       await tick();
       assert.ok(manager.isEchoing('/same'));
       assert.ok(h.calls.slice(0, -1).every(call => call.child.killed));
-      assert.equal(h.calls.at(-1).executable, type === 'std_msgs/msg/String' ? 'ros2' : 'ros-python');
+      assert.equal(h.calls.at(-1).executable, 'ros-python');
     }
-    const yaml = h.calls.at(-1);
-    assert.deepEqual(yaml.args, ['topic', 'echo', '/same', '--full-length']);
-    yaml.child.stdout.write("data: hello\n---\n");
-    assert.deepEqual(received.map(message => message.data), [{ data: 'hello' }]);
+    const helper = h.calls.at(-1);
+    assert.equal(helper.executable, 'ros-python');
+    assert.ok(helper.args[1].endsWith('topic_subscriber.py'));
+    const metadata = Buffer.from(JSON.stringify({ op: 'message', topic: '/same', data: { data: 'hello\n---\nworld' } }));
+    const header = Buffer.alloc(12);
+    header.write('RDE2'); header.writeUInt32LE(metadata.length, 4); header.writeUInt32LE(0, 8);
+    helper.child.stdout.write(Buffer.concat([header, metadata]));
+    assert.deepEqual(received.map(message => message.data), [{ data: 'hello\n---\nworld' }]);
     manager.startEcho('/cloud', () => {}, cloudType);
     manager.startEcho('/image', () => {}, 'sensor_msgs/msg/Image');
     await tick();

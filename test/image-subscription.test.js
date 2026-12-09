@@ -226,11 +226,14 @@ test('activation failures and stream/process errors stop cleanly with diagnostic
   }
 });
 
-test('TopicEchoManager routes image types to direct subscriptions and keeps ordinary topics on YAML', () => {
+test('TopicEchoManager routes image types to direct subscriptions and ordinary topics to the helper', async () => {
   const h = harness(), imageCalls = [];
   const images = { start: (...args) => imageCalls.push(args), stop() {}, dispose() {}, has: () => true, setRate() {} };
+  const generic = load('../out/src/ros/ros2/generic-subscription', {
+    '../../extension': h.extension, '../python': h.python, child_process: h.child_process,
+  });
   const { TopicEchoManager } = load('../out/src/ros/ros2/topic-monitor', { '../../extension': h.extension,
-    child_process: h.child_process, './image-subscription': {
+    child_process: h.child_process, './generic-subscription': generic, './image-subscription': {
       ImageSubscriptionManager: function() { return images; },
       PointCloudSubscriptionManager: function() { return { start() {}, stop() {}, dispose() {}, has: () => false, setRate() {} }; },
     } });
@@ -238,26 +241,35 @@ test('TopicEchoManager routes image types to direct subscriptions and keeps ordi
   manager.startEcho('/image', handler, imageType, 8);
   assert.deepEqual(imageCalls[0], ['/image', imageType, handler, 8]);
   assert.equal(h.calls.length, 0);
-  manager.startEcho('/chatter', handler, 'std_msgs/msg/String');
-  assert.equal(h.calls[0].executable, 'ros2');
-  assert.deepEqual(h.calls[0].args, ['topic', 'echo', '/chatter', '--full-length']);
+  manager.startEcho('/chatter', handler, 'std_msgs/msg/String', 10);
+  await tick();
+  assert.equal(h.calls[0].executable, 'C:\\pixi\\lyrical\\python.exe');
+  assert.equal(h.calls[0].args[1], path.join(h.extension.extPath, 'assets/scripts/topic_subscriber.py'));
+  assert.equal(h.calls[0].options.shell, undefined);
+  h.children[0].emit('close', 1);
+  await tick();
+  assert.equal(h.calls[1].executable, 'ros2');
+  assert.deepEqual(h.calls[1].args, ['topic', 'echo', '/chatter', '--full-length']);
   manager.dispose();
+  assert.ok(h.children.every(child => child.killed));
 });
 
 function webviewHarness() {
-  const starts = [], stops = [], rates = [], sent = [];
+  const starts = [], stops = [], rates = [], genericRates = [], sent = [], transfers = [];
   let receive;
   const panel = { reveal() {}, dispose() {}, onDidDispose() {}, webview: { cspSource: 'test:', html: '',
-    postMessage: m => { sent.push(m); return Promise.resolve(true); }, onDidReceiveMessage: fn => { receive = fn; } } };
+    postMessage: (m, transfer) => { sent.push(m); transfers.push(transfer); return Promise.resolve(true); },
+    onDidReceiveMessage: fn => { receive = fn; } } };
   const module = load('../out/src/ros/ros2/topic-webview', {
     vscode: { ViewColumn: { Beside: 2 }, window: { createWebviewPanel: () => panel } },
     './topic-monitor': { TopicEchoManager: class {
       startEcho(...args) { starts.push(args); } stopEcho(t) { stops.push(t); }
       setImageRefreshRate(...args) { rates.push(args); }
-      setPointCloudRefreshRate(...args) { rates.push(args); } dispose() {}
+      setPointCloudRefreshRate(...args) { rates.push(args); }
+      setGenericRefreshRate(...args) { genericRates.push(args); } dispose() {}
     } },
   });
-  return { ...module, starts, stops, rates, sent, receive: m => receive(m) };
+  return { ...module, starts, stops, rates, genericRates, sent, transfers, panel, receive: m => receive(m) };
 }
 
 test('webview routes raw images, changes source rate, pauses/resumes and preserves history', () => {
@@ -265,7 +277,10 @@ test('webview routes raw images, changes source rate, pauses/resumes and preserv
   manager.openTopicMonitor('/image', imageType);
   assert.equal(h.starts[0][2], imageType); assert.equal(h.starts[0][3], 5);
   h.starts[0][1]({ timestamp: 1, data: frame });
-  assert.deepEqual(h.sent[0].message.data, webFrame);
+  assert.equal(h.sent[0].message.data.data.constructor, Uint8Array);
+  assert.deepEqual(Buffer.from(h.sent[0].message.data.data), frame.data);
+  assert.equal(h.sent[0].message.data.width, frame.width);
+  assert.equal(h.transfers[0][0], h.sent[0].message.data.data.buffer);
   h.receive({ command: 'setRefreshRate', rateHz: 12 });
   assert.deepEqual(h.rates[0], ['/image', 12]);
   h.receive({ command: 'pause' });
@@ -275,7 +290,9 @@ test('webview routes raw images, changes source rate, pauses/resumes and preserv
   h.receive({ command: 'resume' });
   assert.equal(h.starts[1][3], 12);
   h.receive({ command: 'getHistory' });
-  assert.deepEqual(h.sent.at(-1).messages, [{ timestamp: 1, data: webFrame }]);
+  assert.equal(h.sent.at(-1).messages.length, 1);
+  assert.deepEqual(Buffer.from(h.sent.at(-1).messages[0].data.data), frame.data);
+  assert.equal(h.sent.at(-1).messages[0].data.data.buffer, h.transfers.at(-1)[0]);
   manager.dispose(); assert.ok(h.stops.length >= 2);
 });
 
@@ -283,13 +300,29 @@ test('received base64 RGB bytes reach the existing canvas renderer', () => {
   const h = webviewHarness();
   const html = h.createTopicMonitorHtml('test:', '/image', imageType);
   const functions = html.slice(html.indexOf('    function imageBytes('), html.indexOf('    let latestImage;'));
-  const context = { Uint8Array, atob: value => Buffer.from(value, 'base64').toString('binary') };
+  const context = { Uint8Array, Uint32Array, atob: value => Buffer.from(value, 'base64').toString('binary') };
   vm.createContext(context); vm.runInContext(functions, context);
   let pixels;
   const canvas = { getContext: () => ({ createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
     putImageData: image => { pixels = image.data; } }) };
   assert.equal(context.drawRawImage(canvas, { data: webFrame }), undefined);
   assert.deepEqual(Array.from(pixels), [10,20,30,255,40,50,60,255]);
+  const raw = { width: 2, height: 1, step: 8, encoding: 'rgb8', is_bigendian: 0, data: Uint8Array.from([10, 20, 30, 40, 50, 60, 0, 0]) };
+  assert.equal(context.drawRawImage(canvas, { data: raw }), undefined);
+  assert.deepEqual(Array.from(pixels), [10,20,30,255,40,50,60,255]);
+});
+
+test('generic topics start at 10 Hz and the refresh slider updates the helper', () => {
+  const h = webviewHarness(), manager = new h.TopicWebviewManager({ subscriptions: [] });
+  manager.openTopicMonitor('/cmd_vel', 'geometry_msgs/msg/Twist');
+  assert.equal(h.starts[0][2], 'geometry_msgs/msg/Twist');
+  assert.equal(h.starts[0][3], 10);
+  assert.match(h.panel.webview.html, /data-generic-topic="true"/);
+  assert.match(h.panel.webview.html, /requestAnimationFrame\(flushMessages\)/);
+  assert.match(h.panel.webview.html, /createElement\("details"\)/);
+  h.receive({ command: 'setRefreshRate', rateHz: 15 });
+  assert.deepEqual(h.genericRates[0], ['/cmd_vel', 15]);
+  manager.dispose();
 });
 
 test('webview pause/resume updates the icon for clicks and watcher state changes', () => {

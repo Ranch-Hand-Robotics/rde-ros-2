@@ -7,6 +7,7 @@ import * as util from "util";
 import * as yaml from "js-yaml";
 
 import * as extension from "../../extension";
+import { GenericSubscriptionManager } from "./generic-subscription";
 import { ImageSubscriptionManager, PointCloudSubscriptionManager } from "./image-subscription";
 import {
   isImageType,
@@ -177,14 +178,40 @@ export function createTopicEchoArguments(topicName: string): string[] {
   return ["topic", "echo", topicName, "--full-length"];
 }
 
+/** Split ros2 topic echo output on a line that is exactly `---`.
+ * A `---` inside a YAML string is not a document boundary. */
+export function consumeEchoDocuments(buffer: string): { messages: string[]; rest: string } {
+  const lines = buffer.split(/\r?\n/);
+  const partial = lines.pop() ?? "";
+  const messages: string[] = [];
+  const current: string[] = [];
+  for (const line of lines) {
+    if (line === "---") {
+      const text = current.join("\n");
+      if (text.trim()) {
+        messages.push(text);
+      }
+      current.length = 0;
+    } else {
+      current.push(line);
+    }
+  }
+  const prefix = current.length > 0 ? current.join("\n") + "\n" : "";
+  return { messages, rest: prefix + partial };
+}
+
 /**
  * Topic echo process manager
  */
 export class TopicEchoManager {
   private readonly images = new ImageSubscriptionManager();
   private readonly pointClouds = new PointCloudSubscriptionManager();
+  private readonly generic = new GenericSubscriptionManager();
   private activeProcesses = new Map<string, child_process.ChildProcess>();
   private messageHandlers = new Map<string, (message: TopicMessage) => void>();
+  private echoTokens = new Map<string, object>();
+  private echoRates = new Map<string, number>();
+  private echoLast = new Map<string, number>();
 
   /**
    * Start echoing a topic
@@ -202,6 +229,22 @@ export class TopicEchoManager {
       return;
     }
 
+    const rate = typeof rateHz === "number" && Number.isFinite(rateHz) ? Math.min(30, Math.max(1, rateHz)) : 10;
+    this.echoRates.set(topicName, rate);
+    const token = {};
+    this.echoTokens.set(topicName, token);
+    this.generic.start(topicName, topicType, onMessage, rate, reason => {
+      if (this.echoTokens.get(topicName) !== token) {
+        return;
+      }
+      extension.outputChannel.appendLine(
+        `Generic subscriber unavailable for ${topicName} (${reason}); falling back to ros2 topic echo.`);
+      this.startYamlEcho(topicName, onMessage);
+    });
+  }
+
+  /** ros2 topic echo fallback. Documents are split on a `---` line, then throttled. */
+  private startYamlEcho(topicName: string, onMessage: (message: TopicMessage) => void): void {
     const childProcess = child_process.spawn(
       "ros2",
       createTopicEchoArguments(topicName),
@@ -215,32 +258,30 @@ export class TopicEchoManager {
     this.messageHandlers.set(topicName, onMessage);
     this.activeProcesses.set(topicName, childProcess);
 
-    let buffer = '';
+    let buffer = "";
 
-    childProcess.stdout?.on('data', (data: Buffer) => {
+    childProcess.stdout?.on("data", (data: Buffer) => {
       if (this.activeProcesses.get(topicName) !== childProcess) {
         return;
       }
 
       buffer += data.toString();
-      
-      // Split by YAML document separator (---)
-      const messages = buffer.split('---');
-      
-      // Keep the last incomplete message in buffer
-      buffer = messages.pop() || '';
-      
-      // Process complete messages
-      for (const messageStr of messages) {
-        if (messageStr.trim().length === 0) continue;
-        
+      const consumed = consumeEchoDocuments(buffer);
+      buffer = consumed.rest;
+
+      for (const messageStr of consumed.messages) {
         try {
-          const jsonData = parseTopicEchoMessage(messageStr);
+          const now = Date.now();
+          const interval = 1000 / (this.echoRates.get(topicName) ?? 10);
+          const last = this.echoLast.get(topicName) ?? 0;
+          if (now - last < interval) {
+            continue;
+          }
+          this.echoLast.set(topicName, now);
           const message: TopicMessage = {
-            timestamp: Date.now(),
-            data: jsonData
+            timestamp: now,
+            data: parseTopicEchoMessage(messageStr)
           };
-          
           if (this.activeProcesses.get(topicName) === childProcess) {
             onMessage(message);
           }
@@ -251,7 +292,7 @@ export class TopicEchoManager {
       }
     });
 
-    childProcess.stderr?.on('data', (data: Buffer) => {
+    childProcess.stderr?.on("data", (data: Buffer) => {
       extension.outputChannel.appendLine(`Error from topic echo ${topicName}: ${data.toString()}`);
     });
 
@@ -263,7 +304,7 @@ export class TopicEchoManager {
       }
     });
 
-    childProcess.on('exit', (code) => {
+    childProcess.on("exit", (code) => {
       extension.outputChannel.appendLine(`Topic echo process for ${topicName} exited with code ${code}`);
       if (this.activeProcesses.get(topicName) === childProcess) {
         this.activeProcesses.delete(topicName);
@@ -276,8 +317,15 @@ export class TopicEchoManager {
    * Stop echoing a topic
    */
   public stopEcho(topicName: string): void {
+    this.echoTokens.delete(topicName);
+    this.echoLast.delete(topicName);
     this.images.stop(topicName);
     this.pointClouds.stop(topicName);
+    this.generic.stop(topicName);
+    this.stopYaml(topicName);
+  }
+
+  private stopYaml(topicName: string): void {
     const process = this.activeProcesses.get(topicName);
     if (process) {
       process.kill();
@@ -292,8 +340,10 @@ export class TopicEchoManager {
   public stopAll(): void {
     this.images.dispose();
     this.pointClouds.dispose();
-    for (const [topicName] of this.activeProcesses) {
-      this.stopEcho(topicName);
+    this.generic.dispose();
+    this.echoTokens.clear();
+    for (const topicName of [...this.activeProcesses.keys()]) {
+      this.stopYaml(topicName);
     }
   }
 
@@ -301,7 +351,8 @@ export class TopicEchoManager {
    * Check if a topic is being echoed
    */
   public isEchoing(topicName: string): boolean {
-    return this.images.has(topicName) || this.pointClouds.has(topicName) || this.activeProcesses.has(topicName);
+    return this.images.has(topicName) || this.pointClouds.has(topicName)
+      || this.generic.has(topicName) || this.activeProcesses.has(topicName);
   }
 
   public setImageRefreshRate(topicName: string, rateHz: number): void {
@@ -310,6 +361,15 @@ export class TopicEchoManager {
 
   public setPointCloudRefreshRate(topicName: string, rateHz: number): void {
     this.pointClouds.setRate(topicName, rateHz);
+  }
+
+  public setGenericRefreshRate(topicName: string, rateHz: number): void {
+    if (!Number.isFinite(rateHz)) {
+      return;
+    }
+    const rate = Math.min(30, Math.max(1, rateHz));
+    this.echoRates.set(topicName, rate);
+    this.generic.setRate(topicName, rate);
   }
 
   /**
