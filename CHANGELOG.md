@@ -4,6 +4,11 @@ All notable changes to the Robot Developer Extensions for ROS 2 are documented i
 
 ## [Unreleased]
 
+### Changed
+- Topic monitor generic subscriptions use one shared rclpy process with publisher-matched QoS, JSON for small messages, and binary summaries for large arrays, falling back to `ros2 topic echo` if the helper cannot start
+- Topic webviews append messages per animation frame, pretty-print on expand, and expose a refresh slider for generic topics
+- Image previews are posted as raw bytes and drawn without a base64 round trip
+
 ## [1.3.0] - 2026-03-03
 
 ### Added

@@ -18,23 +18,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function imageDataToBase64(value: unknown): string | undefined {
+const maxImageBytes = 32 * 1024 * 1024;
+
+/** Keep an already-encoded string, otherwise hand the webview a real byte view. */
+function imageBytesForWebview(value: unknown): Uint8Array | string | undefined {
   if (typeof value === "string") {
     return value;
   }
-  if (Array.isArray(value)) {
-    return Buffer.from(value).toString("base64");
-  }
-  if (Buffer.isBuffer(value)) {
-    return value.toString("base64");
-  }
   if (value instanceof Uint8Array) {
-    return Buffer.from(value).toString("base64");
+    if (value.byteLength > maxImageBytes) {
+      return undefined;
+    }
+    return value.byteLength === value.buffer.byteLength && value.byteOffset === 0
+      ? new Uint8Array(value.buffer) : new Uint8Array(value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length > maxImageBytes) {
+      return undefined;
+    }
+    return Uint8Array.from(value);
   }
   if (isRecord(value) && Array.isArray(value.data)) {
-    return Buffer.from(value.data).toString("base64");
+    if (value.data.length > maxImageBytes) {
+      return undefined;
+    }
+    return Uint8Array.from(value.data as number[]);
   }
   return undefined;
+}
+
+/** Copy typed arrays so the retained history stays valid after postMessage transfers the copy. */
+export function cloneForWebview(message: TopicMessage): { message: TopicMessage; transfer: ArrayBuffer[] } {
+  if (!isRecord(message.data) || !(message.data.data instanceof Uint8Array) || message.data.data.byteLength === 0) {
+    return { message, transfer: [] };
+  }
+  const copy = new Uint8Array(message.data.data.byteLength);
+  copy.set(message.data.data);
+  return {
+    message: { ...message, data: { ...message.data, data: copy } },
+    transfer: [copy.buffer]
+  };
 }
 
 export function isConsoleTopic(topicType: string): boolean {
@@ -46,6 +69,15 @@ function formatRosLogMessage(data: Record<string, unknown>): string | undefined 
   const level = new Map([[10, "DEBUG"], [20, "INFO"], [30, "WARN"], [40, "ERROR"], [50, "FATAL"]]).get(Number(data.level)) ?? "LOG";
   const source = typeof data.name === "string" && data.name ? data.name : "rosout";
   return `[${level}] ${source}: ${data.msg}`;
+}
+
+/** @types/vscode 1.101 types postMessage as one argument. The runtime still accepts
+ * the ArrayBuffer transfer list added for webviews, and this extension targets
+ * VS Code 1.101 so typed arrays are revived on the other side either way. */
+function postWebviewMessage(webview: vscode.Webview, message: unknown, transfer: readonly ArrayBuffer[] = []): void {
+  const post = webview.postMessage as (this: vscode.Webview, body: unknown, buffers?: readonly ArrayBuffer[]) => Thenable<boolean>;
+  if (transfer.length > 0) void post.call(webview, message, transfer);
+  else void webview.postMessage(message);
 }
 
 function escapeHtml(value: string): string {
@@ -91,30 +123,11 @@ export function prepareTopicMessage(message: TopicMessage, topicType: string): T
     }
     return message;
   }
-  const encodedData = imageDataToBase64(message.data.data);
-  if (encodedData === undefined) return message;
-
-  if (topicType === "sensor_msgs/msg/CompressedImage") {
-    return {
-      ...message,
-      data: {
-        ...message.data,
-        data: encodedData
-      }
-    };
+  const encodedData = imageBytesForWebview(message.data.data);
+  if (encodedData === undefined) {
+    return { ...message, data: { previewError: "Image exceeds the 32 MiB preview limit or has no byte payload." } };
   }
-
-  if (topicType === "sensor_msgs/msg/Image") {
-    return {
-      ...message,
-      data: {
-        ...message.data,
-        data: encodedData
-      }
-    };
-  }
-
-  return message;
+  return { ...message, data: { ...message.data, data: encodedData } };
 }
 
 export class TopicMessageRingBuffer {
@@ -173,6 +186,11 @@ export function createTopicMonitorHtml(
   const isConsoleStream = isConsoleTopic(topicType);
   const isCompressedImage = topicType === "sensor_msgs/msg/CompressedImage";
   const isPointCloudTopic = isPointCloudType(topicType);
+  const isGenericTopic = !isImageTopic && !isPointCloudTopic && !isConsoleStream;
+  const defaultRate = isPointCloudTopic ? 1 : isGenericTopic ? 10 : 5;
+  const minRate = isPointCloudTopic ? 0.2 : 1;
+  const maxRate = isPointCloudTopic ? 5 : 30;
+  const rateStep = isPointCloudTopic ? 0.2 : 1;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -480,7 +498,23 @@ export function createTopicMonitorHtml(
 
     .stream-rate input, .buffer-length input { accent-color: var(--accent); }
     .stream-rate output, .buffer-length output { min-width: 3.5em; color: var(--vscode-foreground); font-family: var(--vscode-editor-font-family), monospace; }
-    body[data-image-topic="true"] .stream-rate, body[data-console-stream="true"] .stream-rate, .buffer-length { display: inline-flex; }
+    body[data-image-topic="true"] .stream-rate,
+    body[data-console-stream="true"] .stream-rate,
+    body[data-generic-topic="true"] .stream-rate,
+    .buffer-length { display: inline-flex; }
+
+    .message details { padding: 0 10px 10px; }
+    .message summary {
+      cursor: pointer;
+      overflow: hidden;
+      color: var(--muted);
+      font-family: var(--vscode-editor-font-family), monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .message details[open] summary { white-space: normal; }
 
     .message {
       overflow: hidden;
@@ -637,7 +671,7 @@ export function createTopicMonitorHtml(
     }
   </style>
 </head>
-<body data-image-topic="${isImageTopic}" data-console-stream="${isConsoleStream}" data-compressed-image="${isCompressedImage}" data-point-cloud-topic="${isPointCloudTopic}">
+<body data-image-topic="${isImageTopic}" data-console-stream="${isConsoleStream}" data-compressed-image="${isCompressedImage}" data-point-cloud-topic="${isPointCloudTopic}" data-generic-topic="${isGenericTopic}">
   <main class="shell">
     <header class="hero" id="hero">
       <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span><span id="statusText">Live stream</span></div>
@@ -654,7 +688,7 @@ export function createTopicMonitorHtml(
     <div class="toolbar">
       <h2 class="stream-title">Message stream</h2>
       <div class="controls">
-        <label class="stream-rate" for="streamRate">Refresh <input id="streamRate" type="range" min="${isPointCloudTopic ? 0.2 : 1}" max="${isPointCloudTopic ? 5 : 30}" value="${isPointCloudTopic ? 1 : 5}" step="${isPointCloudTopic ? 0.2 : 1}"><output id="streamRateValue">${isPointCloudTopic ? 1 : 5} Hz</output></label>
+        <label class="stream-rate" for="streamRate">Refresh <input id="streamRate" type="range" min="${minRate}" max="${maxRate}" value="${defaultRate}" step="${rateStep}"><output id="streamRateValue">${defaultRate} Hz</output></label>
         <label class="buffer-length" for="bufferLength">Buffer <input id="bufferLength" type="range" min="1" max="500" value="${maxMessages}" step="1"><output id="bufferLengthValue">${maxMessages}</output></label>
         <button class="control" id="pauseButton" type="button">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path id="pauseIcon" d="M3 2.5h3.5v11H3v-11Zm6.5 0H13v11H9.5v-11Z"/></svg>
@@ -757,6 +791,7 @@ export function createTopicMonitorHtml(
     }
 
     function imageBytes(value) {
+      if (value instanceof Uint8Array) return value;
       if (typeof value === "string") {
         try {
           return Uint8Array.from(atob(value), character => character.charCodeAt(0));
@@ -809,6 +844,10 @@ export function createTopicMonitorHtml(
       const context = canvas.getContext("2d");
       if (!context) return "Canvas rendering is unavailable.";
       const output = context.createImageData(data.width, data.height);
+      if (format.depth === 8 && drawPacked8(output, bytes, data.width, data.height, step, format.order, format.channels)) {
+        context.putImageData(output, 0, 0);
+        return undefined;
+      }
       const littleEndian = Number(data.is_bigendian) !== 1;
       const sample = (offset) => format.depth === 8
         ? bytes[offset]
@@ -846,7 +885,49 @@ export function createTopicMonitorHtml(
       return undefined;
     }
 
+    function drawPacked8(output, bytes, width, height, step, order, channels) {
+      if (order !== "mono" && order !== "rgb" && order !== "bgr" && order !== "rgba" && order !== "bgra") return false;
+      if (channels !== 1 && channels !== 3 && channels !== 4) return false;
+      const view = output.data;
+      if (!view || view.byteOffset % 4 !== 0 || view.length !== width * height * 4) return false;
+      let pixels;
+      try {
+        pixels = new Uint32Array(view.buffer, view.byteOffset, width * height);
+      } catch (error) {
+        return false;
+      }
+      if (new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] !== 4) return false;
+      const bgr = order === "bgr" || order === "bgra";
+      for (let y = 0; y < height; y += 1) {
+        const row = y * step;
+        const dst = y * width;
+        for (let x = 0; x < width; x += 1) {
+          const p = row + x * channels;
+          let red;
+          let green;
+          let blue;
+          let alpha = 255;
+          if (channels === 1) {
+            red = green = blue = bytes[p];
+          } else if (bgr) {
+            blue = bytes[p];
+            green = bytes[p + 1];
+            red = bytes[p + 2];
+            if (channels === 4) alpha = bytes[p + 3];
+          } else {
+            red = bytes[p];
+            green = bytes[p + 1];
+            blue = bytes[p + 2];
+            if (channels === 4) alpha = bytes[p + 3];
+          }
+          pixels[dst + x] = (alpha << 24) | (blue << 16) | (green << 8) | red;
+        }
+      }
+      return true;
+    }
+
     let latestImage;
+    let imageGeneration = 0;
 
     function createLatestImage() {
       const latest = document.createElement("article");
@@ -867,7 +948,43 @@ export function createTopicMonitorHtml(
       return { element: latest, metadata, image, canvas, notice };
     }
 
+    function compressedMime(message) {
+      const format = String(message.data && message.data.format || "").toLowerCase();
+      return format.includes("png") ? "image/png" : format.includes("webp") ? "image/webp" : "image/jpeg";
+    }
+
+    function paintCompressed(bytes, message) {
+      const generation = imageGeneration;
+      const mime = compressedMime(message);
+      if (typeof createImageBitmap !== "function") {
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+        latestImage.image.hidden = false;
+        latestImage.canvas.hidden = true;
+        latestImage.image.src = "data:" + mime + ";base64," + btoa(binary);
+        return;
+      }
+      createImageBitmap(new Blob([bytes], { type: mime })).then(bitmap => {
+        if (generation !== imageGeneration || !latestImage) {
+          bitmap.close();
+          return;
+        }
+        latestImage.image.hidden = true;
+        latestImage.canvas.hidden = false;
+        latestImage.canvas.width = bitmap.width;
+        latestImage.canvas.height = bitmap.height;
+        const context = latestImage.canvas.getContext("2d");
+        if (context) context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+      }).catch(() => {
+        if (generation !== imageGeneration || !latestImage) return;
+        latestImage.notice.hidden = false;
+        latestImage.notice.textContent = "Compressed image could not be decoded.";
+      });
+    }
+
     function updateLatestImage(message) {
+      imageGeneration += 1;
       if (!latestImage) {
         latestImage = createLatestImage();
         messageContainer.replaceChildren(latestImage.element);
@@ -890,6 +1007,11 @@ export function createTopicMonitorHtml(
         latestImage.image.hidden = false;
         latestImage.canvas.hidden = true;
         latestImage.image.src = source;
+        return;
+      }
+      const bytes = imageBytes(message.data && message.data.data);
+      if (isCompressedImage && bytes) {
+        paintCompressed(bytes, message);
         return;
       }
       latestImage.image.hidden = true;
@@ -936,7 +1058,33 @@ export function createTopicMonitorHtml(
       appendText(text.slice(position).replace(/\\x1b\\[[^m]*m/g, ""));
     }
 
-    function createMessageCard(message, index) {
+    let autoDetails = null;
+    let messageSequence = 0;
+
+    function previewValue(value) {
+      if (typeof value === "string") return value.length > 48 ? JSON.stringify(value.slice(0, 48) + "…") : JSON.stringify(value);
+      if (typeof value === "number" || typeof value === "boolean" || value == null) return String(value);
+      if (Array.isArray(value)) return "Array(" + value.length + ")";
+      if (typeof value === "object") return "{…}";
+      return String(value);
+    }
+
+    function previewMessage(data) {
+      if (typeof data === "string") return data.length > 180 ? data.slice(0, 180) + "…" : data;
+      if (!data || typeof data !== "object") return String(data);
+      const keys = Object.keys(data);
+      const parts = [];
+      for (let i = 0; i < keys.length && parts.length < 8; i += 1) parts.push(keys[i] + ": " + previewValue(data[keys[i]]));
+      if (keys.length > 8) parts.push("…");
+      return parts.join(", ");
+    }
+
+    function prettyMessage(data) {
+      const serialized = JSON.stringify(data, null, 2);
+      return serialized === undefined ? String(data) : serialized;
+    }
+
+    function createMessageCard(message, expand) {
       if (typeof message.data === "string") {
         const consoleMessage = document.createElement("pre");
         consoleMessage.className = "console-message";
@@ -946,51 +1094,72 @@ export function createTopicMonitorHtml(
 
       const article = document.createElement("article");
       article.className = "message";
-
       const header = document.createElement("div");
       header.className = "message-header";
       const number = document.createElement("span");
       number.className = "message-index";
-      number.textContent = "#" + String(index);
+      messageSequence += 1;
+      number.textContent = "#" + String(messageSequence);
       const timestamp = document.createElement("time");
       timestamp.dateTime = new Date(message.timestamp).toISOString();
       timestamp.textContent = formatTimestamp(message.timestamp);
       header.append(number, timestamp);
       article.appendChild(header);
 
-      const source = imageSource(message);
-      if (source) {
-        const wrap = document.createElement("div");
-        wrap.className = "image-wrap";
-        const image = document.createElement("img");
-        image.src = source;
-        image.alt = "Latest compressed image from the topic";
-        wrap.appendChild(image);
-        article.appendChild(wrap);
-      } else {
-        const pre = document.createElement("pre");
-        pre.className = "message-content";
-        const serialized = JSON.stringify(message.data, null, 2);
-        pre.textContent = serialized === undefined ? String(message.data) : serialized;
-        article.appendChild(pre);
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = previewMessage(message.data);
+      const pre = document.createElement("pre");
+      pre.className = "message-content";
+      let rendered = false;
+      function renderJson() {
+        if (rendered) return;
+        rendered = true;
+        pre.textContent = prettyMessage(message.data);
       }
-
+      details.addEventListener("toggle", () => {
+        if (details.open) renderJson();
+        else if (details.dataset.auto === "true") {
+          pre.textContent = "";
+          rendered = false;
+        }
+      });
+      if (expand) {
+        if (autoDetails && autoDetails !== details) autoDetails.open = false;
+        const text = prettyMessage(message.data);
+        if (text.length <= 12000) {
+          rendered = true;
+          pre.textContent = text;
+          details.dataset.auto = "true";
+          details.open = true;
+          autoDetails = details;
+        }
+      }
+      details.append(summary, pre);
+      article.appendChild(details);
       return article;
     }
 
-    function render() {
+    function updateStats(latest) {
       messageCount.textContent = String(messages.length);
       bufferUsage.textContent = String(messages.length) + " / " + String(maxMessages);
+      lastUpdate.textContent = latest ? formatTimestamp(latest.timestamp) : "Waiting";
+    }
+
+    function render() {
+      const ordered = orderedMessages();
+      const latest = ordered[ordered.length - 1];
+      updateStats(latest);
+      autoDetails = null;
 
       if (isPointCloudTopic) {
-        const latest = orderedMessages().slice(-1)[0];
-        lastUpdate.textContent = latest ? formatTimestamp(latest.timestamp) : "Waiting";
         if (latest) pointCloudViewer?.update(latest.data);
         else pointCloudViewer?.clear();
         return;
       }
-      if (messages.length === 0) {
+      if (!latest) {
         latestImage = undefined;
+        messageSequence = 0;
         messageContainer.replaceChildren();
         const empty = document.createElement("div");
         empty.className = "empty";
@@ -1006,22 +1175,45 @@ export function createTopicMonitorHtml(
         content.append(orbit, title, detail);
         empty.appendChild(content);
         messageContainer.appendChild(empty);
-        lastUpdate.textContent = "Waiting";
         return;
       }
-
-      const ordered = orderedMessages();
-      lastUpdate.textContent = formatTimestamp(ordered[ordered.length - 1].timestamp);
       if (isImageTopic) {
-        updateLatestImage(ordered[ordered.length - 1]);
+        updateLatestImage(latest);
         return;
       }
       messageContainer.replaceChildren();
-      const fragment = document.createDocumentFragment();
-      for (let index = ordered.length - 1; index >= 0; index -= 1) {
-        fragment.appendChild(createMessageCard(ordered[index], index + 1));
+      messageSequence = 0;
+      const cards = [];
+      for (let index = 0; index < ordered.length; index += 1) {
+        cards.push(createMessageCard(ordered[index], index === ordered.length - 1));
       }
+      const fragment = document.createDocumentFragment();
+      for (let index = cards.length - 1; index >= 0; index -= 1) fragment.appendChild(cards[index]);
       messageContainer.appendChild(fragment);
+    }
+
+    let pendingMessages = [];
+    let frameHandle = 0;
+
+    function flushMessages() {
+      frameHandle = 0;
+      const batch = pendingMessages;
+      pendingMessages = [];
+      if (!batch.length) return;
+      if (isImageTopic || isPointCloudTopic) {
+        for (let i = 0; i < batch.length; i += 1) addMessage(batch[i]);
+        render();
+        return;
+      }
+      if (messageContainer.querySelector(".empty")) messageContainer.replaceChildren();
+      for (let i = 0; i < batch.length; i += 1) {
+        addMessage(batch[i]);
+        messageContainer.insertBefore(createMessageCard(batch[i], i === batch.length - 1), messageContainer.firstChild);
+      }
+      while (messageContainer.childElementCount > messages.length && messageContainer.lastChild) {
+        messageContainer.removeChild(messageContainer.lastChild);
+      }
+      updateStats(batch[batch.length - 1]);
     }
 
     function setPaused(paused) {
@@ -1041,6 +1233,7 @@ export function createTopicMonitorHtml(
     clearButton.addEventListener("click", () => {
       messages = [];
       nextMessageIndex = 0;
+      pendingMessages = [];
       render();
       vscode.postMessage({ command: "clear" });
     });
@@ -1061,9 +1254,14 @@ export function createTopicMonitorHtml(
     window.addEventListener("message", event => {
       const message = event.data;
       if (message.command === "newMessage") {
-        addMessage(message.message);
-        render();
+        pendingMessages.push(message.message);
+        if (!frameHandle) frameHandle = requestAnimationFrame(flushMessages);
       } else if (message.command === "history") {
+        pendingMessages = [];
+        if (frameHandle) {
+          cancelAnimationFrame(frameHandle);
+          frameHandle = 0;
+        }
         messages = Array.isArray(message.messages) ? message.messages.slice(-maxMessages) : [];
         nextMessageIndex = messages.length % maxMessages;
         render();
@@ -1087,13 +1285,13 @@ export class TopicWebviewManager implements vscode.Disposable {
   private readonly echoManager = new topicMonitor.TopicEchoManager();
   private readonly messageBuffers = new Map<string, TopicMessageRingBuffer>();
   private readonly topicTypes = new Map<string, string>();
-  private readonly lastImageDelivery = new Map<string, number>();
   private readonly refreshIntervals = new Map<string, number>();
   private readonly pausedTopics = new Set<string>();
   private monitoringEnabled = false;
   private readonly maxMessagesPerTopic = 100;
   private readonly maxMessagesPerImageTopic = 1;
   private readonly defaultImagePreviewIntervalMs = 200;
+  private readonly defaultGenericPreviewIntervalMs = 100;
   private readonly defaultPointCloudPreviewIntervalMs = 1000;
 
   constructor(
@@ -1128,10 +1326,11 @@ export class TopicWebviewManager implements vscode.Disposable {
       : this.maxMessagesPerTopic;
     this.messageBuffers.set(topicName, new TopicMessageRingBuffer(messageLimit));
     this.topicTypes.set(topicName, topicType);
-    if (isImageType(topicType) || isPointCloudType(topicType) || isConsoleTopic(topicType)) {
-      this.refreshIntervals.set(topicName, isPointCloudType(topicType)
-        ? this.defaultPointCloudPreviewIntervalMs : this.defaultImagePreviewIntervalMs);
-    }
+    this.refreshIntervals.set(topicName, isPointCloudType(topicType)
+      ? this.defaultPointCloudPreviewIntervalMs
+      : isImageType(topicType) || isConsoleTopic(topicType)
+        ? this.defaultImagePreviewIntervalMs
+        : this.defaultGenericPreviewIntervalMs);
     panel.webview.html = createTopicMonitorHtml(
       panel.webview.cspSource,
       topicName,
@@ -1199,7 +1398,6 @@ export class TopicWebviewManager implements vscode.Disposable {
     this.panels.delete(topicName);
     this.messageBuffers.delete(topicName);
     this.topicTypes.delete(topicName);
-    this.lastImageDelivery.delete(topicName);
     this.refreshIntervals.delete(topicName);
     this.pausedTopics.delete(topicName);
     this.onTopicMonitorClosed?.(topicName);
@@ -1210,33 +1408,30 @@ export class TopicWebviewManager implements vscode.Disposable {
       return;
     }
 
+    const topicType = this.topicTypes.get(topicName) ?? "";
+    const fallbackInterval = isPointCloudType(topicType)
+      ? this.defaultPointCloudPreviewIntervalMs
+      : isImageType(topicType) || isConsoleTopic(topicType)
+        ? this.defaultImagePreviewIntervalMs
+        : this.defaultGenericPreviewIntervalMs;
     this.echoManager.startEcho(topicName, (message: TopicMessage) => {
       if (this.pausedTopics.has(topicName)) {
         return;
       }
 
-      const topicType = this.topicTypes.get(topicName) ?? "";
-      // Binary sensor streams are throttled before serialization in Python.
-      if (isConsoleTopic(topicType)) {
-        const now = Date.now();
-        const lastDelivery = this.lastImageDelivery.get(topicName) ?? 0;
-        const interval = this.refreshIntervals.get(topicName) ?? this.defaultImagePreviewIntervalMs;
-        if (now - lastDelivery < interval) {
-          return;
-        }
-        this.lastImageDelivery.set(topicName, now);
-      }
+      const preparedMessage = prepareTopicMessage(message, this.topicTypes.get(topicName) ?? "");
+      this.messageBuffers.get(topicName)?.push(preparedMessage);
+      this.postPrepared(topicName, preparedMessage);
+    }, topicType, 1000 / (this.refreshIntervals.get(topicName) ?? fallbackInterval));
+  }
 
-      const preparedMessage = prepareTopicMessage(message, topicType);
-      const buffer = this.messageBuffers.get(topicName);
-      buffer?.push(preparedMessage);
-
-      void this.panels.get(topicName)?.webview.postMessage({
-        command: "newMessage",
-        message: preparedMessage
-      });
-    }, this.topicTypes.get(topicName) ?? "",
-    1000 / (this.refreshIntervals.get(topicName) ?? this.defaultImagePreviewIntervalMs));
+  private postPrepared(topicName: string, message: TopicMessage): void {
+    const panel = this.panels.get(topicName);
+    if (!panel) {
+      return;
+    }
+    const cloned = cloneForWebview(message);
+    postWebviewMessage(panel.webview, { command: "newMessage", message: cloned.message }, cloned.transfer);
   }
 
   private handleWebviewMessage(topicName: string, message: TopicWebviewMessage): void {
@@ -1254,12 +1449,14 @@ export class TopicWebviewManager implements vscode.Disposable {
         break;
       case "setRefreshRate":
         if (typeof message.rateHz === "number" && Number.isFinite(message.rateHz)) {
-          const cloud = isPointCloudType(this.topicTypes.get(topicName) ?? "");
+          const topicType = this.topicTypes.get(topicName) ?? "";
+          const cloud = isPointCloudType(topicType);
           const rateHz = cloud ? Math.min(5, Math.max(0.2, message.rateHz))
             : Math.min(30, Math.max(1, message.rateHz));
           this.refreshIntervals.set(topicName, 1000 / rateHz);
           if (cloud) { this.echoManager.setPointCloudRefreshRate(topicName, rateHz); }
-          else { this.echoManager.setImageRefreshRate(topicName, rateHz); }
+          else if (isImageType(topicType)) { this.echoManager.setImageRefreshRate(topicName, rateHz); }
+          else { this.echoManager.setGenericRefreshRate(topicName, rateHz); }
         }
         break;
       case "setBufferLength":
@@ -1268,12 +1465,17 @@ export class TopicWebviewManager implements vscode.Disposable {
           this.messageBuffers.get(topicName)?.resize(Math.min(limit, Math.max(1, message.maxMessages)));
         }
         break;
-      case "getHistory":
-        void this.panels.get(topicName)?.webview.postMessage({
-          command: "history",
-          messages: this.messageBuffers.get(topicName)?.values() ?? []
+      case "getHistory": {
+        const panel = this.panels.get(topicName);
+        const transfer: ArrayBuffer[] = [];
+        const messages = (this.messageBuffers.get(topicName)?.values() ?? []).map(item => {
+          const cloned = cloneForWebview(item);
+          transfer.push(...cloned.transfer);
+          return cloned.message;
         });
+        if (panel) { postWebviewMessage(panel.webview, { command: "history", messages }, transfer); }
         break;
+      }
     }
   }
 
