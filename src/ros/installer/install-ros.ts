@@ -13,7 +13,7 @@ import type { WorkerRequest, WorkerResponse } from "./install-ros-worker";
 import { macInstallScript, macOSVersion, macPrerequisiteIssue, requestMacCommandLineTools, pixiManifest, pixiPlatform, pixiSetupScript, quoteShell } from "./pixi";
 import { HealthReport, HealthTarget, runHealthProcess, validateInstallation } from "./health-check";
 import { InstallDiagnostics, bashInstallScript, powershellInstallScript, ScriptStep } from "./install-diagnostics";
-import { preflightInstallation, removeIncompletePixiTarget, runPreflightCommand } from "./install-preflight";
+import { aptRosPackages, preflightInstallation, removeIncompletePixiTarget, runPreflightCommand } from "./install-preflight";
 import { cachePixiInstallRoot, getPixiInstallRoot, selectPixiInstallRoot } from "./pixi-location";
 import { PreflightCheck } from "./preflight-types";
 import { activateWindowsToolchain, WINDOWS_BUILD_TOOLS_COMMAND } from "../windows-toolchain";
@@ -663,6 +663,7 @@ async function installRosLinux(distro: RosDistro, diagnostics: InstallDiagnostic
   extension.outputChannel.appendLine(`Installing ROS 2 ${distro.name} on Linux using APT...`);
   extension.outputChannel.show();
 
+  const packages = aptRosPackages(distro.name);
   const steps: ScriptStep[] = [
     { id: "platform-preflight", commands: [
       ". /etc/os-release",
@@ -687,10 +688,10 @@ async function installRosLinux(distro: RosDistro, diagnostics: InstallDiagnostic
       "sudo apt-get update",
     ] },
     { id: "package-availability", commands: [
-      `apt-cache policy ros-${distro.name}-desktop`,
-      `apt-cache show ros-${distro.name}-desktop > /dev/null`,
+      `apt-cache policy ${packages.join(" ")}`,
+      ...packages.map((name) => `apt-cache show ${name} > /dev/null`),
     ] },
-    { id: "ros-packages", commands: [`sudo apt-get install --no-remove -y ros-${distro.name}-desktop`] },
+    { id: "ros-packages", commands: [`sudo apt-get install --no-remove -y ${packages.join(" ")}`] },
   ];
   return runInstallTerminal(distro, diagnostics, bashInstallScript(steps), false);
 }

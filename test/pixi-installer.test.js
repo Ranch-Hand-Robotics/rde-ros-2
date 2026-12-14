@@ -43,6 +43,11 @@ test("manifest solves only the selected distro and host without a nonexistent ov
   assert.match(manifest, /robostack-jazzy/);
   assert.doesNotMatch(manifest, /humble|rolling|activation|install\/setup/);
   assert.match(pixiManifest("rolling", "osx-64", "14.0"), /ros2-desktop/);
+  assert.match(pixiManifest("rolling", "win-64"), /^ros2-xacro = "\*"$/m);
+  assert.doesNotMatch(pixiManifest("rolling", "win-64"), /ros-rolling-xacro/);
+  assert.match(pixiManifest("lyrical", "win-64"), /^ros-lyrical-desktop = "\*"$/m);
+  assert.match(pixiManifest("lyrical", "win-64"), /^ros-lyrical-xacro = "\*"$/m);
+  assert.match(pixiManifest("jazzy", "osx-arm64", "14.0"), /^ros-jazzy-xacro = "\*"$/m);
   assert.throws(() => pixiManifest("$(exit)", "osx-64"));
 });
 

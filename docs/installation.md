@@ -22,7 +22,7 @@ On Linux systems, ROS 2 is installed using the APT package manager. This require
 
 The extension will:
 1. Set up the ROS 2 repository and GPG keys
-2. Install the `ros-<distro>-desktop` package
+2. Install the `ros-<distro>-desktop` and `ros-<distro>-xacro` packages
 3. Display all commands in a terminal so you can monitor progress
 
 ### Windows (Pixi)
@@ -33,7 +33,7 @@ The extension will:
 1. Check if Pixi is installed
 2. If not, offer to install Pixi using Windows Package Manager (`winget`)
 3. Create a Pixi workspace for ROS 2
-4. Install the ROS 2 distribution via its distribution-specific RoboStack channel
+4. Install the ROS 2 distribution and `xacro` via its distribution-specific RoboStack channel. The desktop metapackage does not include `xacro`.
 
 **Prerequisites**:
 - Windows 10 or later
@@ -48,7 +48,7 @@ The extension will:
 1. Check if Pixi is installed
 2. If not, offer to install Pixi using curl
 3. Create a Pixi workspace for ROS 2
-4. Install the ROS 2 distribution via its distribution-specific RoboStack channel
+4. Install the ROS 2 distribution and `xacro` via its distribution-specific RoboStack channel. The desktop metapackage does not include `xacro`.
 
 ## How to Use
 

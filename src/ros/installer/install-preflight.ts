@@ -12,6 +12,14 @@ import { findPixi, pixiManifest, pixiPlatform } from "./pixi";
 
 const gib = 1024 ** 3;
 
+/** Ubuntu packages for a new install. The desktop variant does not depend on xacro. */
+export function aptRosPackages(distro: string): string[] {
+  if (!/^[a-z]+$/.test(distro)) {
+    throw new Error("Invalid ROS distribution");
+  }
+  return [`ros-${distro}-desktop`, `ros-${distro}-xacro`];
+}
+
 export interface PathReadiness {
   exists: boolean;
   directory: boolean;
@@ -314,11 +322,12 @@ export async function preflightInstallation(
           held.stdout.trim() ? `Held packages:\n${held.stdout}` : "No held packages.",
           held.stdout.trim() ? "Keep intentional holds. Any solver conflict involving held packages must be resolved manually." : undefined);
       }
-      const candidate = await services.run("apt-cache", ["policy", `ros-${target.distro}-desktop`]);
+      const packages = aptRosPackages(target.distro);
+      const candidate = await services.run("apt-cache", ["policy", ...packages]);
       if (candidate.error || candidate.exitCode !== 0) {
         add("apt-candidate", "blocked", candidate.error || candidate.stderr || "Unable to inspect ROS package candidates.", "Repair APT metadata before retrying.");
       } else if (/Candidate:\s+(?!\(none\))\S+/.test(candidate.stdout)) {
-        const plan = await services.run("apt-get", ["--simulate", "--no-remove", "install", `ros-${target.distro}-desktop`], 30000);
+        const plan = await services.run("apt-get", ["--simulate", "--no-remove", "install", ...packages], 30000);
         const conflict = plan.error || plan.exitCode !== 0 || /^Remv /m.test(plan.stdout);
         add("apt-plan", conflict ? "blocked" : "warning",
           `Simulated ROS package changes (no packages changed):\n${plan.error || ""}\n${plan.stdout}\n${plan.stderr}`,

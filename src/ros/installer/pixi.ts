@@ -88,15 +88,25 @@ export async function macOSVersion(): Promise<string> {
   return version;
 }
 
-export function pixiManifest(distro: string, platform: string, macos?: string): string {
+/**
+ * RoboStack names solved into a new Pixi environment.
+ * Rolling uses channel-scoped `ros2-*` names. Other distros keep `ros-<distro>-*`.
+ * The desktop metapackage does not depend on xacro.
+ */
+export function pixiRosDependencies(distro: string): string[] {
   if (!/^[a-z]+$/.test(distro)) {
     throw new Error("Invalid ROS distribution");
   }
+  const prefix = distro === "rolling" ? "ros2" : `ros-${distro}`;
+  return [`${prefix}-desktop`, `${prefix}-xacro`];
+}
+
+export function pixiManifest(distro: string, platform: string, macos?: string): string {
+  const rosPackages = pixiRosDependencies(distro);
   const isMac = platform === "osx-arm64" || platform === "osx-64";
   if (isMac && (!macos || !/^\d+\.\d+(?:\.\d+)?$/.test(macos))) {
     throw new Error("A valid host macOS version is required for the Pixi manifest");
   }
-  const rosPackage = distro === "rolling" ? "ros2-desktop" : `ros-${distro}-desktop`;
   return [
     "[workspace]",
     'name = "ros2-workspace"',
@@ -104,7 +114,7 @@ export function pixiManifest(distro: string, platform: string, macos?: string): 
     `platforms = [${isMac ? `{ platform = ${JSON.stringify(platform)}, macos = ${JSON.stringify(macos)} }` : JSON.stringify(platform)}]`,
     "",
     "[dependencies]",
-    `${rosPackage} = "*"`,
+    ...rosPackages.map((name) => `${name} = "*"`),
     'python = "*"',
     'compilers = "*"',
     'cmake = "*"',

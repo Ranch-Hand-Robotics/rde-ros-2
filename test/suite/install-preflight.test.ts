@@ -194,11 +194,15 @@ describe("ROS installation preflight", () => {
     const original = services.run;
     services.run = async (command, args) => {
       if (command === "apt-cache") {
+        assert.ok(args.includes("ros-jazzy-desktop"));
+        assert.ok(args.includes("ros-jazzy-xacro"));
         return { exitCode: 0, stdout: "  Candidate: 0.11.0\n", stderr: "" };
       }
       if (command === "apt-get" && args.includes("install")) {
         assert.ok(args.includes("--simulate"));
         assert.ok(args.includes("--no-remove"));
+        assert.ok(args.includes("ros-jazzy-desktop"));
+        assert.ok(args.includes("ros-jazzy-xacro"));
         return { exitCode: 100, stdout: "Remv critical-package\n", stderr: "held broken packages" };
       }
       return original(command, args);
