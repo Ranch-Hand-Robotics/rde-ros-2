@@ -42,12 +42,15 @@ test("manifest solves only the selected distro and host without a nonexistent ov
   assert.match(manifest, /platforms = \[\{ platform = "osx-arm64", macos = "26\.6\.2" \}\]/);
   assert.match(manifest, /robostack-jazzy/);
   assert.doesNotMatch(manifest, /humble|rolling|activation|install\/setup/);
-  assert.match(pixiManifest("rolling", "osx-64", "14.0"), /ros2-desktop/);
+  assert.match(pixiManifest("rolling", "osx-64", "14.0"), /^ros2-desktop-full = "\*"$/m);
   assert.match(pixiManifest("rolling", "win-64"), /^ros2-xacro = "\*"$/m);
+  assert.match(pixiManifest("rolling", "win-64"), /^ros2-gz-ros2-control = "\*"$/m);
   assert.doesNotMatch(pixiManifest("rolling", "win-64"), /ros-rolling-xacro/);
-  assert.match(pixiManifest("lyrical", "win-64"), /^ros-lyrical-desktop = "\*"$/m);
+  assert.match(pixiManifest("lyrical", "win-64"), /^ros-lyrical-desktop-full = "\*"$/m);
   assert.match(pixiManifest("lyrical", "win-64"), /^ros-lyrical-xacro = "\*"$/m);
   assert.match(pixiManifest("jazzy", "osx-arm64", "14.0"), /^ros-jazzy-xacro = "\*"$/m);
+  assert.match(pixiManifest("humble", "win-64"), /^ros-humble-gazebo-ros2-control = "\*"$/m);
+  assert.doesNotMatch(pixiManifest("humble", "win-64"), /gz-ros2-control/);
   assert.throws(() => pixiManifest("$(exit)", "osx-64"));
 });
 

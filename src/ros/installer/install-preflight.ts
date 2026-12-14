@@ -9,16 +9,11 @@ import { HealthTarget, runHealthProcess } from "./health-check";
 import { nativePreflight } from "./native-preflight";
 import { PreflightCheck, PreflightReport, PreflightRunner } from "./preflight-types";
 import { findPixi, pixiManifest, pixiPlatform } from "./pixi";
+import { aptRosPackages, RosInstallProfile } from "./ros-packages";
+
+export { aptRosPackages } from "./ros-packages";
 
 const gib = 1024 ** 3;
-
-/** Ubuntu packages for a new install. The desktop variant does not depend on xacro. */
-export function aptRosPackages(distro: string): string[] {
-  if (!/^[a-z]+$/.test(distro)) {
-    throw new Error("Invalid ROS distribution");
-  }
-  return [`ros-${distro}-desktop`, `ros-${distro}-xacro`];
-}
 
 export interface PathReadiness {
   exists: boolean;
@@ -197,8 +192,10 @@ export function parseOsRelease(text: string): Record<string, string> {
 /** No sudo, package changes, repository writes, manifest writes, or automatic repair. */
 export async function preflightInstallation(
   target: HealthTarget,
-  services: PreflightServices = defaults
+  services: PreflightServices = defaults,
+  profile: RosInstallProfile = "full",
 ): Promise<PreflightReport> {
+  services = services ?? defaults;
   const checks: PreflightCheck[] = [];
   const add = (id: string, status: PreflightCheck["status"], detail: string, remediation?: string) =>
     checks.push({ id, status, detail, remediation });
@@ -322,7 +319,7 @@ export async function preflightInstallation(
           held.stdout.trim() ? `Held packages:\n${held.stdout}` : "No held packages.",
           held.stdout.trim() ? "Keep intentional holds. Any solver conflict involving held packages must be resolved manually." : undefined);
       }
-      const packages = aptRosPackages(target.distro);
+      const packages = aptRosPackages(target.distro, services.arch, profile);
       const candidate = await services.run("apt-cache", ["policy", ...packages]);
       if (candidate.error || candidate.exitCode !== 0) {
         add("apt-candidate", "blocked", candidate.error || candidate.stderr || "Unable to inspect ROS package candidates.", "Repair APT metadata before retrying.");

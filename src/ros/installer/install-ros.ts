@@ -11,6 +11,7 @@ import * as vscode_utils from "../../vscode-utils";
 import * as extension from "../../extension";
 import type { WorkerRequest, WorkerResponse } from "./install-ros-worker";
 import { macInstallScript, macOSVersion, macPrerequisiteIssue, requestMacCommandLineTools, pixiManifest, pixiPlatform, pixiSetupScript, quoteShell } from "./pixi";
+import { rosInstallProfile, RosInstallProfile } from "./ros-packages";
 import { HealthReport, HealthTarget, runHealthProcess, validateInstallation } from "./health-check";
 import { InstallDiagnostics, bashInstallScript, powershellInstallScript, ScriptStep } from "./install-diagnostics";
 import { aptRosPackages, preflightInstallation, removeIncompletePixiTarget, runPreflightCommand } from "./install-preflight";
@@ -224,9 +225,20 @@ class RosInstallWorker {
 /**
  * Stages a distro-specific manifest with the current host's platform requirements.
  */
-async function preparePixiManifest(distro: RosDistro, diagnostics: InstallDiagnostics): Promise<string> {
+function currentInstallProfile(): RosInstallProfile {
+  const config = vscode_utils.getExtensionConfiguration();
+  // Install-flow tests stub the configuration object with only the methods they use.
+  if (!config || typeof config.get !== "function") {
+    return "full";
+  }
+  return rosInstallProfile(config.get<string>("installProfile"));
+}
+
+async function preparePixiManifest(
+  distro: RosDistro, diagnostics: InstallDiagnostics, profile: RosInstallProfile,
+): Promise<string> {
   const macos = process.platform === "darwin" ? await macOSVersion() : undefined;
-  const resolved = pixiManifest(distro.name, pixiPlatform(), macos);
+  const resolved = pixiManifest(distro.name, pixiPlatform(), macos, profile);
   const staging = path.join(diagnostics.directory, "pixi-plan");
   await fs.promises.mkdir(staging, { mode: 0o700 });
   const manifestPath = path.join(staging, "pixi.toml");
@@ -235,9 +247,10 @@ async function preparePixiManifest(distro: RosDistro, diagnostics: InstallDiagno
 }
 
 export async function preflightPixiEnvironment(
-  distro: RosDistro, diagnostics: InstallDiagnostics, env?: NodeJS.ProcessEnv
+  distro: RosDistro, diagnostics: InstallDiagnostics, env?: NodeJS.ProcessEnv,
+  profile: RosInstallProfile = currentInstallProfile(),
 ): Promise<string> {
-  const stagedManifest = await preparePixiManifest(distro, diagnostics);
+  const stagedManifest = await preparePixiManifest(distro, diagnostics, profile);
   await diagnostics.log("RDE_STEP_START:pixi-solver\n");
   const args = ["lock", "--manifest-path", stagedManifest, "--quiet"];
   const pixiExecutable = diagnostics.report.target.kind === "pixi" ? diagnostics.report.target.pixiExecutable : undefined;
@@ -663,7 +676,7 @@ async function installRosLinux(distro: RosDistro, diagnostics: InstallDiagnostic
   extension.outputChannel.appendLine(`Installing ROS 2 ${distro.name} on Linux using APT...`);
   extension.outputChannel.show();
 
-  const packages = aptRosPackages(distro.name);
+  const packages = aptRosPackages(distro.name, process.arch, currentInstallProfile());
   const steps: ScriptStep[] = [
     { id: "platform-preflight", commands: [
       ". /etc/os-release",
@@ -965,7 +978,7 @@ async function runPreflight(diagnostics: InstallDiagnostics): Promise<boolean> {
     location: vscode.ProgressLocation.Notification,
     title: `Checking readiness to install ROS 2 ${diagnostics.report.target.distro}`,
     cancellable: false,
-  }, () => preflightInstallation(diagnostics.report.target));
+  }, () => preflightInstallation(diagnostics.report.target, undefined, currentInstallProfile()));
   diagnostics.report.preflight = report;
   for (const check of report.checks) {
     const detail = `${check.id}: ${check.status}: ${check.detail}` +

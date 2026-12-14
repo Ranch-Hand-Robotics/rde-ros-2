@@ -206,9 +206,14 @@ create a new ROS terminal; already-open terminals retain their old environment.
 Run **ROS 2: Install ROS 2** from the Command Palette and select a distribution.
 The installer checks for a working Pixi executable, offers to install it using
 the official installer when missing, and uses it immediately without a VS Code
-restart. It installs RoboStack packages for the selected distribution and host
-architecture only. Available packages and minimum macOS versions depend on the
-RoboStack channel; solver errors are captured in the installation log.
+restart. It installs the full RoboStack package set for the selected distribution
+and host architecture: `desktop_full`, xacro, joint state publishers, ros2_control,
+ros2_controllers, ros_gz, gz_ros2_control, twist_mux, and rqt_robot_steering.
+Humble on Windows uses `gazebo_ros2_control` because RoboStack does not publish
+`gz_ros2_control` for `win-64`. Set `ROS2.installProfile` to `desktop` for the
+smaller desktop metapackage and xacro. Available packages and minimum macOS
+versions depend on the RoboStack channel; solver errors are captured in the
+installation log.
 
 Installations run in dedicated task terminals that remain open after completion
 or failure. A failed install leaves its error output available for inspection;
