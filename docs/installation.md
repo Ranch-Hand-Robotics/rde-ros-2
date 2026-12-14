@@ -22,7 +22,7 @@ On Linux systems, ROS 2 is installed using the APT package manager. This require
 
 The extension will:
 1. Set up the ROS 2 repository and GPG keys
-2. Install the `ros-<distro>-desktop` package
+2. Install the full ROS package set (`desktop_full`, xacro, joint state publishers, ros2_control, ros2_controllers, ros_gz, the Gazebo control plugin, twist_mux, and rqt_robot_steering)
 3. Display all commands in a terminal so you can monitor progress
 
 ### Windows (Pixi)
@@ -33,7 +33,7 @@ The extension will:
 1. Check if Pixi is installed
 2. If not, offer to install Pixi using Windows Package Manager (`winget`)
 3. Create a Pixi workspace for ROS 2
-4. Install the ROS 2 distribution via its distribution-specific RoboStack channel
+4. Install the full ROS package set from that distro's RoboStack channel
 
 **Prerequisites**:
 - Windows 10 or later
@@ -48,7 +48,35 @@ The extension will:
 1. Check if Pixi is installed
 2. If not, offer to install Pixi using curl
 3. Create a Pixi workspace for ROS 2
-4. Install the ROS 2 distribution via its distribution-specific RoboStack channel
+4. Install the full ROS package set from that distro's RoboStack channel
+
+## What gets installed
+
+`ROS2.installProfile` defaults to `full`. A new install then includes:
+
+- `desktop_full` (desktop, plus the perception and simulation variants)
+- `xacro`
+- `joint_state_publisher` and `joint_state_publisher_gui`
+- `ros2_control` and `ros2_controllers`
+- `ros_gz` and `gz_ros2_control`
+- `twist_mux` and `rqt_robot_steering`
+
+Set `ROS2.installProfile` to `desktop` before installing for the smaller desktop metapackage plus xacro.
+
+Two packages are not published everywhere, so the installer leaves them out rather than failing the solve:
+
+- Humble on RoboStack `win-64` (Windows x64, and Windows arm64 under Prism) has no `gz_ros2_control` build. That install uses `gazebo_ros2_control` instead. `ros_gz` is still installed; on that platform it is the bridge, not gz-sim.
+- Humble on Ubuntu arm64, including Jetson, has no `gazebo_ros2_control` deb. That install keeps `gz_ros2_control`.
+
+**ROS2: Install ROS 2 does not update a folder that already contains a ROS install.** Add the missing packages in that distro's Pixi directory. If `pixi.toml` has a `[feature.<distro>]` section and the environment selects it, add them to that feature. A Lyrical install at `C:\pixi_ws\lyrical`:
+
+```bat
+cd C:\pixi_ws\lyrical
+pixi add --feature lyrical ros-lyrical-desktop-full ros-lyrical-xacro ros-lyrical-joint-state-publisher ros-lyrical-joint-state-publisher-gui ros-lyrical-ros2-control ros-lyrical-ros2-controllers ros-lyrical-ros-gz ros-lyrical-gz-ros2-control ros-lyrical-twist-mux ros-lyrical-rqt-robot-steering
+pixi run -e lyrical xacro --help
+```
+
+If the manifest lists those ROS packages under `[dependencies]` and the environment is `<distro> = { features = [] }`, omit `--feature` and run `pixi add` with the same package names. Rolling uses `ros2-desktop-full`, `ros2-xacro`, and the other `ros2-*` names. On Ubuntu, install the same set with `sudo apt-get install --no-remove` and the `ros-<distro>-*` package names (`ros-rolling-*` on Rolling). Skip `ros-humble-gz-ros2-control` on Windows Pixi and `ros-humble-gazebo-ros2-control` on arm64 Ubuntu.
 
 ## How to Use
 
