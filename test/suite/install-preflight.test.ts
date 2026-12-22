@@ -132,7 +132,9 @@ describe("ROS installation preflight", () => {
     paths["/opt/ros"] = { exists: true, entries: ["humble"] };
     let report = await preflightInstallation(target, services);
     assert.strictEqual(report.ready, true);
-    assert.strictEqual(report.checks.find((entry) => entry.id === "other-installations").status, "warning");
+    const coexistence = report.checks.find((entry) => entry.id === "other-installations");
+    assert.strictEqual(coexistence.status, "passed");
+    assert.match(coexistence.detail, /will not be overwritten/);
     paths["/opt/ros/jazzy"] = { exists: true, entries: ["setup.bash"] };
     report = await preflightInstallation(target, services);
     assert.strictEqual(report.ready, false);

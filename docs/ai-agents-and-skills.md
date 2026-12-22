@@ -1,7 +1,7 @@
 # ROS 2 AI agents and skills
 
 The extension bundles eleven agents (a ROS 2 expert coordinator and ten hidden
-specialists) and nineteen reusable skills: eighteen `/ros2-` workflows plus
+specialists) and twenty reusable skills: nineteen `/ros2-` workflows plus
 `/rosdep`. They provide development workflows, not an autonomous robot controller
 or a replacement for validating generated code.
 
@@ -57,6 +57,7 @@ vendor or subscription tier is pinned.
 | `ros2-navigation` | Nav2 bringup, localization, sensor/costmap diagnosis and navigation tests |
 | `ros2-gazebo` | Modern Gazebo integration, ROS bridges, simulation time, and Gazebo Classic migration distinctions |
 | `ros2-omniverse` | NVIDIA Omniverse Isaac Sim ROS 2 bridge, USD scenes, sensors, and version compatibility |
+| `ros2-omniverse-assets` | SimReady USD asset discovery, scene composition, and portable ROS package resources |
 | `ros2-mujoco` | MuJoCo models, stepping, control, and integration through an explicit ROS adapter |
 | `ros2-launch` | Launch arguments, substitutions, includes, namespaces, composition, event handling, and installed launch resources |
 | `ros2-performance` | Evidence-based profiling, latency/throughput measurements, executors, tracing, and regression comparisons |
@@ -110,6 +111,8 @@ plugins and APIs are not interchangeable. `/ros2-omniverse` targets NVIDIA
 Omniverse Isaac Sim and its version-compatible ROS 2 bridge, not a generic
 Omniverse application. `/ros2-mujoco` requires an explicit ROS adapter; MuJoCo
 alone does not provide ROS topics, services, TF, or simulation clock integration.
+Use `/ros2-omniverse-assets` to find SimReady USD assets and compose a scene in
+the owning ROS package, with license and dependency checks before importing assets.
 
 ### Meaningful tests and regression prevention
 
@@ -136,6 +139,9 @@ agent/skill registration. Missing tools must be reported rather than assumed.
 The installer's Copilot-help clipboard workflow loads `ros2-install-troubleshooting`
 and includes `ros2-development` inline with diagnostic context. It does not depend
 on Chat automatically discovering the skills or resolving pasted relative links.
+The installer opens a diagnostic draft for review before copying it or opening
+Copilot. Missing or invalid skill assets are reported as errors rather than
+silently omitting the guidance.
 
 The OS expert checks the execution host, shell, architecture, distro, and package
 availability. Jetson guidance includes JetPack/L4T and CUDA compatibility; it does

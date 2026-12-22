@@ -88,7 +88,7 @@ Simulation, and operating systems (Windows, macOS, Ubuntu, and NVIDIA Jetson). A
 specialists are hidden from the agent picker and invoked through the top-level
 **ROS 2 Expert** orchestration agent: eleven agents in total.
 
-Type `/ros2-` in Chat to discover eighteen workflows, including shared development
+Type `/ros2-` in Chat to discover nineteen workflows, including shared development
 guidance (`/ros2-development`) and installation diagnostics
 (`/ros2-install-troubleshooting`), Pixi environments (`/ros2-pixi`), meaningful
 testing (`/ros2-test`), plus build, packaging,
@@ -117,6 +117,7 @@ handles simulator-specific integration with those shared skills and `/ros2-test`
 - `/ros2-gazebo` distinguishes modern Gazebo (`gz`, `ros_gz`) from legacy Gazebo
   Classic (`gazebo`, `gazebo_ros`); plugins and APIs are not interchangeable.
 - `/ros2-omniverse` targets NVIDIA Omniverse Isaac Sim and its compatible ROS 2 bridge.
+- `/ros2-omniverse-assets` discovers SimReady USD assets and composes portable scenes in ROS packages.
 - `/ros2-mujoco` requires an explicit ROS adapter; MuJoCo alone does not expose
   ROS topics, services, TF, or a simulation clock.
 

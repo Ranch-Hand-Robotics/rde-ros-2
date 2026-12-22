@@ -68,6 +68,7 @@ Load only the needed workflows: [build](../skills/ros2-build/SKILL.md),
 [ROSIDL buffers on Linux and Windows](../skills/ros2-rosidl-buffers/SKILL.md),
 [Gazebo](../skills/ros2-gazebo/SKILL.md),
 [Omniverse/Isaac Sim](../skills/ros2-omniverse/SKILL.md),
+[Omniverse scene assets](../skills/ros2-omniverse-assets/SKILL.md),
 [MuJoCo](../skills/ros2-mujoco/SKILL.md),
 [perception](../skills/ros2-perception/SKILL.md),
 [manipulation](../skills/ros2-manipulation/SKILL.md), and

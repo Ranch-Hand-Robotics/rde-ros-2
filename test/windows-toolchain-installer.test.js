@@ -41,6 +41,7 @@ function loadWithMocks(filename, mocks) {
 }
 
 const diagnosticModule = loadWithMocks(diagnosticsSource, {});
+const troubleshootingModule = loadWithMocks(path.join(root, "src/ros/install-troubleshooting-skill.ts"), {});
 const { pixiManifest } = loadWithMocks(path.join(root, "src/ros/installer/pixi.ts"), {});
 
 async function fixture(t, options = {}) {
@@ -128,6 +129,7 @@ async function fixture(t, options = {}) {
     },
     "./pixi": { pixiPlatform: () => "win-64", pixiManifest },
     "./install-diagnostics": diagnosticModule,
+    "../install-troubleshooting-skill": troubleshootingModule,
     "./pixi-location": { selectPixiInstallRoot: async () => directory, cachePixiInstallRoot: async () => {} },
     "../windows-toolchain": {
       WINDOWS_BUILD_TOOLS_COMMAND: buildToolsCommand,

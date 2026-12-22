@@ -63,11 +63,12 @@ describe("ROS installation completion and validation", () => {
     expectedShell = "/bin/bash";
     configurationUpdates = [];
     replace(process, "platform", "linux");
+    replace(process, "arch", "x64");
     replace(vscode.workspace, "isTrusted", true);
     replace(extension, "outputChannel", { appendLine: () => undefined, show: () => undefined });
     replace(extension, "extPath", path.resolve(__dirname, "../../.."));
     replace(extension, "rosDistributionsProvider", null);
-    replace(extension, "activateEnvironment", async (_context: vscode.ExtensionContext) => {});
+    replace(extension, "refreshRosEnvironment", async () => {});
     replace(vscodeUtils, "getExtensionConfiguration", () => ({
       update: async (...args: unknown[]) => { configurationUpdates.push(args); },
     }));
@@ -345,6 +346,7 @@ describe("ROS installation completion and validation", () => {
   });
 
   it("keeps Pixi solver failures in diagnostic staging without creating the ROS target", async () => {
+    replace(process, "platform", "win32");
     const workspace = path.join(directory, "not-created");
     const diagnostics = await InstallDiagnostics.create(directory, {
       kind: "pixi", distro: "jazzy", workspace,
@@ -406,6 +408,69 @@ describe("ROS installation completion and validation", () => {
     terminalExit = 0;
     await installRos();
     assert.strictEqual(healthCalls, 1);
+  });
+
+  for (const choice of [undefined, "Copy Reviewed Draft", "Copy and Open Copilot"]) {
+    it(`includes bundled skills in the diagnostic draft and honors the review choice: ${choice}`, async () => {
+      terminalExit = 23;
+      let draft = "";
+      const copied: string[] = [];
+      const commands: string[] = [];
+      replace(vscode.window, "showErrorMessage", async () => "Diagnose Step");
+      replace(vscode.window, "showQuickPick", async (_items: unknown, options?: vscode.QuickPickOptions) =>
+        options?.placeHolder?.includes("diagnose")
+          ? { id: undefined }
+          : { distro: ROS2_DISTROS.find(distro => distro.name === "jazzy") });
+      replace(vscode.workspace, "openTextDocument", async (options: { content: string }) => {
+        draft = options.content;
+        return { getText: () => "User-reviewed draft" };
+      });
+      replace(vscode.window, "showTextDocument", async () => undefined);
+      replace(vscode.window, "showWarningMessage", async () => {
+        assert.deepStrictEqual(copied, [], "Nothing is copied before review");
+        assert.deepStrictEqual(commands, [], "Chat must not open before review");
+        return choice;
+      });
+      replace(vscode.env, "clipboard", { writeText: async (text: string) => { copied.push(text); } });
+      replace(vscode.commands, "executeCommand", async (command: string) => { commands.push(command); });
+
+      await installRos();
+
+      assert.ok(draft.startsWith("# ROS 2 development ground rules"));
+      assert.ok(draft.includes("# ROS 2 Installation Troubleshooting"));
+      assert.ok(draft.includes("Diagnose this ROS 2 installation/health report"));
+      assert.ok(draft.includes('"exitCode": 23'));
+      assert.ok(!draft.includes("user-invocable:"));
+      assert.deepStrictEqual(copied, choice ? ["User-reviewed draft"] : []);
+      assert.deepStrictEqual(commands, choice === "Copy and Open Copilot" ? ["workbench.action.chat.open"] : []);
+    });
+  }
+
+  it("reports missing troubleshooting skills without copying an incomplete diagnostic draft", async () => {
+    await installRos();
+    replace(extension, "extPath", directory);
+    replace(vscode.window, "showErrorMessage", async (message: string) => { errorMessages.push(message); });
+    replace(vscode.window, "showQuickPick", async () => ({ id: undefined }));
+    const logs: string[] = [];
+    replace(extension, "outputChannel", { appendLine: (line: string) => logs.push(line), show: () => undefined });
+    replace(vscode.window, "showInformationMessage", async () => "Diagnose Step");
+    let drafts = 0;
+    let copies = 0;
+    replace(vscode.workspace, "openTextDocument", async (options: string | { content: string }) => {
+      if (typeof options !== "string") {
+        drafts++;
+      }
+      return { getText: () => "" };
+    });
+    replace(vscode.window, "showTextDocument", async () => undefined);
+    replace(vscode.env, "clipboard", { writeText: async () => { copies++; } });
+
+    await installer.showInstallationReport();
+
+    assert.strictEqual(drafts, 0);
+    assert.strictEqual(copies, 0);
+    assert.ok(logs.some(line => /Error opening Copilot help:.*ENOENT/.test(line)));
+    assert.ok(errorMessages.some(message => /Failed to open Copilot Chat/.test(message)));
   });
 
   it("records terminal interruption without treating it as success", async () => {

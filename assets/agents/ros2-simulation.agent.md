@@ -19,6 +19,8 @@ return cross-domain issues to the coordinator without delegating again.
   distinguish Gazebo Classic/gazebo_ros and version-specific plugins.
 - [NVIDIA Omniverse / Isaac Sim](../skills/ros2-omniverse/SKILL.md): verify
   Isaac Sim and its ROS bridge, not generic Omniverse or Isaac Lab training.
+- [Omniverse scene assets](../skills/ros2-omniverse-assets/SKILL.md): discover
+  SimReady USD assets, compose scenes, and install portable resources in ROS packages.
 - [MuJoCo](../skills/ros2-mujoco/SKILL.md): official runtime, MJCF, and an
   evidenced third-party/custom ROS adapter, never an invented native bridge.
 

@@ -26,7 +26,7 @@ const expectedSkills = [
   'ros2-development', 'ros2-install-troubleshooting',
   'ros2-build', 'ros2-packaging', 'ros2-actions-services-lifecycle', 'ros2-networking',
   'ros2-debugging', 'ros2-perception', 'ros2-manipulation', 'ros2-navigation',
-  'ros2-test', 'ros2-gazebo', 'ros2-omniverse', 'ros2-mujoco', 'ros2-launch',
+  'ros2-test', 'ros2-gazebo', 'ros2-omniverse', 'ros2-omniverse-assets', 'ros2-mujoco', 'ros2-launch',
   'ros2-performance', 'ros2-pixi', 'ros2-rosidl-buffers',
 ];
 const commonRules = 'assets/skills/ros2-development/SKILL.md';
@@ -75,7 +75,7 @@ describe('Bundled ROS 2 AI customizations', () => {
     skills = manifest.contributes.chatSkills.map(readCustomization);
   });
 
-  it('registers the coordinator, all ten specialists, and all nineteen skills exactly once', () => {
+  it('registers the coordinator, all ten specialists, and all twenty skills exactly once', () => {
     assert.deepStrictEqual(agents.map(a => a.metadata.name).sort(), [...expectedAgents].sort());
     assert.deepStrictEqual(skills.map(s => s.metadata.name).sort(), [...expectedSkills].sort());
     const paths = [...agents, ...skills].map(c => c.file);
@@ -152,7 +152,7 @@ describe('Bundled ROS 2 AI customizations', () => {
 
   it('removes legacy development assets and prompt references from all agent and skill bodies', () => {
     assert.ok(!fs.existsSync(path.join(root, 'assets/prompts/ros2-development.md')));
-    // main's installer still loads this prompt; retain it independently of the new skills.
+    // Keep the legacy asset independently of the skill-based clipboard workflow.
     assert.ok(fs.existsSync(path.join(root, 'assets/prompts/ros-install-troubleshooting.md')));
     for (const legacyFile of ['ros2-development.md', 'ros-install-troubleshooting.md']) {
       for (const customization of [...agents, ...skills]) {
@@ -194,7 +194,7 @@ describe('Bundled ROS 2 AI customizations', () => {
   for (const { agentName, skillNames } of [
     {
       agentName: 'ROS 2 Expert',
-      skillNames: ['ros2-gazebo', 'ros2-omniverse', 'ros2-mujoco', 'ros2-launch', 'ros2-performance', 'ros2-pixi', 'ros2-rosidl-buffers'],
+      skillNames: ['ros2-gazebo', 'ros2-omniverse', 'ros2-omniverse-assets', 'ros2-mujoco', 'ros2-launch', 'ros2-performance', 'ros2-pixi', 'ros2-rosidl-buffers'],
     },
     {
       agentName: 'ROS 2 OS',
@@ -214,7 +214,7 @@ describe('Bundled ROS 2 AI customizations', () => {
     },
     {
       agentName: 'ROS 2 Simulation',
-      skillNames: ['ros2-gazebo', 'ros2-omniverse', 'ros2-mujoco', 'ros2-launch', 'ros2-performance', 'ros2-test'],
+      skillNames: ['ros2-gazebo', 'ros2-omniverse', 'ros2-omniverse-assets', 'ros2-mujoco', 'ros2-launch', 'ros2-performance', 'ros2-test'],
     },
   ]) {
     it(`makes the required workflows reachable through local links from ${agentName}`, () => {

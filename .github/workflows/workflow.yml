@@ -2,14 +2,12 @@ on:
   workflow_dispatch:
   push:
     paths-ignore:
-      - "**/*.md"
       - "docs/**"
       - "mkdocs.yml"
     branches:
       - master
   pull_request:
     paths-ignore:
-      - "**/*.md"
       - "docs/**"
       - "mkdocs.yml"
   release:
@@ -31,7 +29,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24.x
-      - run: npm install
+      - run: npm ci
       - name: Install Xvfb for headless VS Code
         run: |
           sudo apt-get update
@@ -74,12 +72,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24.x
-      - run: npm install
+      - run: npm ci
       - name: Build VSIX package
         run: |
-          npm install @vscode/vsce -g
           npm run build
-          vsce package -o rde-ros-2-dev.vsix
+          npm exec -- vsce package -o rde-ros-2-dev.vsix
       - uses: actions/upload-artifact@v4
         with:
           name: rde-ros-2-dev-vsix

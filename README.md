@@ -34,8 +34,8 @@ This is a Visual Studio Code Extension that  provides debugging support for [Rob
 
 If you don't have ROS 2 installed yet, the extension can help you install it:
 
-1. Open a ROS workspace (containing `package.xml` files)
-2. The extension will automatically prompt you to install ROS 2
+1. Run **ROS2: Install ROS 2** from the Command Palette
+2. Alternatively, open a ROS workspace (containing `package.xml` files) and accept the installation prompt when ROS 2 is not detected
 3. Select your preferred ROS 2 distribution (LTS releases are marked)
 4. Follow the installation steps for your platform. The default install is `desktop_full` plus the description, ros2_control, and Gazebo packages needed for a robot to come up without a second package install. Set `ROS2.installProfile` to `desktop` for the smaller desktop metapackage.
 
