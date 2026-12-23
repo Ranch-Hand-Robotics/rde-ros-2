@@ -11,6 +11,9 @@ All notable changes to the Robot Developer Extensions for ROS 2 are documented i
 ### Changed
 - Humble on RoboStack win-64 installs `gazebo_ros2_control` because `gz_ros2_control` is not published for that platform. Humble on Ubuntu arm64 omits `gazebo_ros2_control` because that deb is amd64-only
 
+### Security
+- Update build/test dependencies to address Windows command injection in `cross-spawn` and unsafe serialization in `serialize-javascript`.
+
 ## [1.3.0] - 2026-03-03
 
 ### Added

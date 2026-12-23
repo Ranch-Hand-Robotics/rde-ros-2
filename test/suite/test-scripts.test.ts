@@ -71,26 +71,41 @@ if (step === "compile") {
     assert.strictEqual(manifest.scripts["headless-test"], "xvfb-run -a npm test");
   });
 
-  it("runs Mocha with the CI JUnit reporter and writes passing results", () => {
-    const result = spawnSync(process.execPath, ["--eval", `
+  for (const withFailures of [false, true]) {
+    it(`writes complete CI XML and preserves the test exit status (failures: ${withFailures})`, () => {
+      const result = spawnSync(process.execPath, ["--eval", `
 const Mocha = require(${JSON.stringify(require.resolve("mocha"))});
 const mocha = new Mocha({
-  reporter: ${JSON.stringify(require.resolve("mocha-junit-reporter"))},
-  reporterOptions: { mochaFile: "junit.xml" },
+  reporter: "xunit",
+  reporterOptions: { output: "junit.xml" },
 });
 mocha.suite.addTest(new Mocha.Test("reporter smoke test", () => {}));
+if (${withFailures}) {
+  mocha.suite.addTest(new Mocha.Test("failure <&>", () => { throw new Error("diagnostic <&>"); }));
+  mocha.suite.addTest(new Mocha.Test("skipped"));
+}
 mocha.run(failures => { process.exitCode = failures ? 1 : 0; });
 `], {
-      cwd: fixture,
-      encoding: "utf8",
-      timeout: 15000,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        cwd: fixture,
+        encoding: "utf8",
+        timeout: 15000,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      });
+      assert.ifError(result.error);
+      assert.strictEqual(result.status, withFailures ? 1 : 0, result.stdout + result.stderr);
+      const report = fs.readFileSync(path.join(fixture, "junit.xml"), "utf8");
+      assert.ok(report.startsWith("<testsuite "));
+      assert.ok(report.trimEnd().endsWith("</testsuite>"));
+      assert.match(report, new RegExp(`tests="${withFailures ? 3 : 1}"`));
+      assert.match(report, /failures="0"/);
+      assert.match(report, new RegExp(`errors="${withFailures ? 1 : 0}"`));
+      assert.match(report, new RegExp(`skipped="${withFailures ? 1 : 0}"`));
+      assert.match(report, /name="reporter smoke test"/);
+      if (withFailures) {
+        assert.match(report, /name="failure &#x3C;&#x26;&#x3E;"/);
+        assert.match(report, /<failure>diagnostic &#x3C;&#x26;&#x3E;/);
+        assert.match(report, /name="skipped"[^>]*><skipped\/><\/testcase>/);
+      }
     });
-    assert.ifError(result.error);
-    assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-    const report = fs.readFileSync(path.join(fixture, "junit.xml"), "utf8");
-    assert.match(report, /tests="1"/);
-    assert.match(report, /failures="0"/);
-    assert.match(report, /name="reporter smoke test"/);
-  });
+  }
 });
