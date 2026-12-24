@@ -5,11 +5,10 @@ import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
-import { Worker } from "worker_threads";
 
 import * as vscode_utils from "../../vscode-utils";
 import * as extension from "../../extension";
-import type { WorkerRequest, WorkerResponse } from "./install-ros-worker";
+import { RosInstallWorker } from "./install-worker-client";
 import { macInstallScript, macOSVersion, macPrerequisiteIssue, requestMacCommandLineTools, pixiManifest, pixiPlatform, pixiSetupScript, quoteShell } from "./pixi";
 import { HealthReport, HealthTarget, runHealthProcess, validateInstallation } from "./health-check";
 import { InstallDiagnostics, bashInstallScript, powershellInstallScript, ScriptStep } from "./install-diagnostics";
@@ -132,88 +131,6 @@ class InstallationManager {
 
   markFailed(): void {
     this._state = "failed";
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Worker wrapper
-// ---------------------------------------------------------------------------
-
-/**
- * Thin wrapper around a Node.js Worker thread that exposes typed promise-based
- * methods for the two subprocess operations (pixi detection and pixi install).
- * All VS Code API calls remain on the extension host main thread.
- */
-class RosInstallWorker {
-  private readonly _worker: Worker;
-  private _failure: Error | undefined;
-
-  constructor() {
-    // The worker bundle is placed beside extension.js in the dist/ folder.
-    const workerPath = path.join(extension.extPath, "dist", "install-ros-worker.js");
-    this._worker = new Worker(workerPath);
-
-    // Propagate unhandled worker errors to the extension output channel.
-    this._worker.on("error", (err) => {
-      this._failure = err;
-      extension.outputChannel.appendLine(`[install-ros-worker] Unhandled error: ${err.message}`);
-    });
-    this._worker.on("exit", (code) => {
-      this._failure = this._failure ?? new Error(`Installer worker exited (code ${code}).`);
-    });
-  }
-
-  /** Returns the working Pixi executable, including supported locations outside PATH. */
-  async checkPixi(): Promise<string | undefined> {
-    const response = await this.request({ type: "check_pixi" });
-    return response.type === "pixi_available" ? response.executable : undefined;
-  }
-
-  /**
-   * Installs Pixi on the given platform.
-   * Streams stdout/stderr via `onLog` while running.
-   */
-  async installPixi(platform: string, onLog: (text: string) => void): Promise<void> {
-    await this.request({ type: "install_pixi", platform }, onLog);
-  }
-
-  terminate(): void {
-    this._worker.terminate();
-  }
-
-  private request(req: WorkerRequest, onLog: (text: string) => void = () => {}): Promise<WorkerResponse> {
-    if (this._failure) {
-      return Promise.reject(this._failure);
-    }
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        this._worker.off("message", onMessage);
-        this._worker.off("error", onError);
-        this._worker.off("exit", onExit);
-      };
-      const onError = (error: Error) => { cleanup(); reject(error); };
-      const onExit = (code: number) => onError(new Error(`Pixi worker exited (${code})`));
-      const onMessage = (message: WorkerResponse) => {
-        if (message.type === "log") {
-          onLog(message.text);
-        } else if (message.type === "error") {
-          onError(new Error(message.message));
-        } else {
-          cleanup();
-          resolve(message);
-        }
-      };
-      const timer = setTimeout(() => onError(new Error("Pixi operation timed out")), 15 * 60 * 1000);
-      this._worker.on("message", onMessage);
-      this._worker.once("error", onError);
-      this._worker.once("exit", onExit);
-      try {
-        this._worker.postMessage(req);
-      } catch (error) {
-        onError(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
   }
 }
 
@@ -631,26 +548,14 @@ async function installPixiViaWorker(worker: RosInstallWorker, diagnostics: Insta
   extension.outputChannel.appendLine("Installing Pixi...");
   extension.outputChannel.show();
 
-  let logWrites = Promise.resolve();
-  let logError: Error | undefined;
   await diagnostics.log("RDE_STEP_START:pixi-bootstrap\n");
   try {
-    await worker.installPixi(process.platform, (text) => {
-      extension.outputChannel.append(text);
-      logWrites = logWrites.then(() => diagnostics.log(text)).catch((error: Error) => {
-        logError = error;
-      });
-    });
-    await logWrites;
-    if (logError) {
-      throw logError;
-    }
+    await worker.installPixi(process.platform);
     await diagnostics.log("\nRDE_STEP_OK:pixi-bootstrap\n");
     if (!(await worker.checkPixi())) {
       throw new Error("Pixi bootstrap completed but no working Pixi executable was found. Check the installation and retry.");
     }
   } catch (error) {
-    await logWrites;
     await diagnostics.log(`\nRDE_STEP_FAILED:pixi-bootstrap:1\n${String(error)}\n`);
     throw error;
   }
@@ -757,10 +662,13 @@ async function installRosPixi(distro: RosDistro, diagnostics: InstallDiagnostics
       throw new Error(issue);
     }
   }
-  const worker = new RosInstallWorker();
+  await diagnostics.log("RDE_STEP_START:pixi-detection\n");
+  const worker = new RosInstallWorker(path.join(extension.extPath, "dist", "install-ros-worker.js"), async text => {
+    extension.outputChannel.appendLine(text.trimEnd());
+    await diagnostics.log(text);
+  });
   try {
     // Check if Pixi is installed (runs in worker thread)
-    await diagnostics.log("RDE_STEP_START:pixi-detection\n");
     let pixiExecutable = await isPixiInstalled(worker);
     await diagnostics.log(`Pixi executable: ${pixiExecutable ?? "not found"}\nRDE_STEP_OK:pixi-detection\n`);
 
@@ -812,7 +720,7 @@ async function installRosPixi(distro: RosDistro, diagnostics: InstallDiagnostics
 
     return await runInstallTerminal(distro, diagnostics, script, process.platform === "win32", env);
   } finally {
-    worker.terminate();
+    await worker.terminate();
   }
 }
 

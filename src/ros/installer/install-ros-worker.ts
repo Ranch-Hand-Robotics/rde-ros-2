@@ -20,6 +20,7 @@ export type WorkerRequest =
 
 /** Messages sent FROM this worker TO the main thread. */
 export type WorkerResponse =
+  | { type: "ready"; runtime: string }
   | { type: "pixi_available"; available: boolean; executable?: string }
   | { type: "log"; text: string }
   | { type: "complete" }
@@ -37,21 +38,42 @@ if (!parentPort) {
 // Message dispatch
 // ---------------------------------------------------------------------------
 
-parentPort.on("message", (msg: WorkerRequest) => {
-  switch (msg.type) {
-    case "check_pixi":
-      handleCheckPixi();
-      break;
-    case "install_pixi":
-      handleInstallPixi(msg.platform);
-      break;
-    default:
-      send({ type: "error", message: `Unknown worker request type: ${(msg as WorkerRequest & { type: string }).type}` });
+parentPort.on("message", async (msg: WorkerRequest) => {
+  try {
+    log(`Received ${msg.type} request`);
+    switch (msg.type) {
+      case "check_pixi":
+        await handleCheckPixi();
+        break;
+      case "install_pixi":
+        await handleInstallPixi(msg.platform);
+        break;
+      default:
+        throw new Error(`Unknown worker request type: ${(msg as { type: string }).type}`);
+    }
+  } catch (error) {
+    send({ type: "error", message: error instanceof Error ? error.message : String(error) });
   }
+});
+
+send({
+  type: "ready",
+  runtime: JSON.stringify({
+    node: process.versions.node,
+    electron: process.versions.electron,
+    platform: process.platform,
+    arch: process.arch,
+    execPath: process.execPath,
+    runAsNode: process.env.ELECTRON_RUN_AS_NODE,
+  }),
 });
 
 function send(response: WorkerResponse): void {
   parentPort!.postMessage(response);
+}
+
+function log(text: string): void {
+  send({ type: "log", text });
 }
 
 // ---------------------------------------------------------------------------
@@ -59,11 +81,12 @@ function send(response: WorkerResponse): void {
 // ---------------------------------------------------------------------------
 
 async function handleCheckPixi(): Promise<void> {
-  const executable = await findPixi();
+  const executable = await findPixi(process.platform, undefined, process.env, undefined, log);
+  log(`Sending pixi_available response (available=${!!executable})`);
   send({ type: "pixi_available", available: !!executable, executable });
 }
 
-function handleInstallPixi(platform: string): void {
+async function handleInstallPixi(platform: string): Promise<void> {
   let command: string;
   let args: string[];
   if (platform === "win32") {
@@ -73,16 +96,9 @@ function handleInstallPixi(platform: string): void {
     command = "/bin/bash";
     args = ["-o", "pipefail", "-c", "curl --connect-timeout 30 --max-time 300 -fsSL https://pixi.sh/install.sh | sh"];
   } else {
-    send({ type: "error", message: "Pixi installation is only supported on Windows and macOS" });
-    return;
+    throw new Error("Pixi installation is only supported on Windows and macOS");
   }
 
-  runBootstrapProcess(command, args, (text) => send({ type: "log", text })).then(
-    () => {
-      send({ type: "complete" });
-    },
-    (error: Error) => {
-      send({ type: "error", message: error.message });
-    }
-  );
+  await runBootstrapProcess(command, args, text => send({ type: "log", text }));
+  send({ type: "complete" });
 }

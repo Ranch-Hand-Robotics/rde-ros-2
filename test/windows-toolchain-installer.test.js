@@ -98,17 +98,23 @@ async function fixture(t, options = {}) {
     },
   };
   class MockWorker extends EventEmitter {
-    constructor() { super(); events.push("worker"); }
+    constructor() {
+      super();
+      events.push("worker");
+      queueMicrotask(() => this.emit("message", { type: "ready", runtime: "mock worker" }));
+    }
     postMessage(request) {
       events.push(request.type);
       assert.equal(request.type, "check_pixi", "No automatic package or Build Tools installation is allowed in tests");
       queueMicrotask(() => this.emit("message", { type: "pixi_available", executable: target.pixiExecutable }));
     }
-    terminate() { events.push("worker-terminated"); }
+    async terminate() { events.push("worker-terminated"); }
   }
   const installer = loadWithMocks(installSource, {
     vscode,
-    worker_threads: { Worker: MockWorker },
+    "./install-worker-client": loadWithMocks(path.join(root, "src/ros/installer/install-worker-client.ts"), {
+      worker_threads: { Worker: MockWorker },
+    }),
     "../../vscode-utils": { getExtensionConfiguration: () => ({ update: async () => {} }) },
     "../../extension": {
       extPath: root,

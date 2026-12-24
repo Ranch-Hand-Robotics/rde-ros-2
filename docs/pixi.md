@@ -39,6 +39,28 @@ An existing manually configured setup script appears in the Distributions view
 as the active manual distribution. It is not treated as an RDE-managed Pixi
 installation and cannot be removed from that view.
 
+### Installer Pixi detection diagnostics
+
+The installation log records worker startup, readiness and runtime versions,
+request receipt, each executable probe (including its duration and error), and
+response delivery. It checks user install locations as well as `PATH`, so
+restarting the editor to refresh `PATH` is not normally required after Pixi bootstrap.
+Worker readiness has a 15-second deadline; detection has a separate two-minute
+deadline, with a ten-second timeout per executable probe. A detection timeout is
+an error, not permission to bootstrap another copy of Pixi. Bootstrap retains its
+longer installation deadline.
+
+If detection stalls, open the installation log offered by the failure notification.
+The last worker or probe entry identifies the stage that stopped responding.
+Runtime diagnostics include Node/Electron versions and the executable path,
+but do not dump the full environment. A successful `pixi --version` in a terminal
+alone does not verify the editor's worker and subprocess environment.
+
+When debugging the extension, the bundled installer worker starts without the
+extension host's Node startup flags. Inheriting `--inspect-brk` can pause it before
+it reports readiness, even when Pixi itself works. No debugger settings changes
+or longer detection timeout are required.
+
 ## Managing Distributions
 
 In the **Distributions** view, select **+** beside Refresh to install another

@@ -51,17 +51,24 @@ export async function findPixi(
   platform = process.platform,
   home = os.homedir(),
   env = process.env,
-  systemCandidates = platform === "darwin" ? ["/opt/homebrew/bin/pixi", "/usr/local/bin/pixi"] : []
+  systemCandidates = platform === "darwin" ? ["/opt/homebrew/bin/pixi", "/usr/local/bin/pixi"] : [],
+  onLog: (text: string) => void = () => {}
 ): Promise<string | undefined> {
   const candidates = pixiExecutableCandidates(platform, home, env, systemCandidates);
+  onLog(`Pixi discovery: ${candidates.length} candidates; probe timeout=10000ms`);
   for (const candidate of candidates) {
+    const started = Date.now();
+    onLog(`Probe start: ${candidate}`);
     try {
-      await execFile(candidate, ["--version"], { env, timeout: 10000 });
-      return candidate;
-    } catch {
+      await execFile(candidate, ["--version"], { env, timeout: 10000, windowsHide: true });
+    } catch (error) {
+      onLog(`Probe failed (${Date.now() - started}ms): ${candidate}: ${error instanceof Error ? error.message : String(error)}`);
       continue;
     }
+    onLog(`Probe succeeded (${Date.now() - started}ms): ${candidate}`);
+    return candidate;
   }
+  onLog("Pixi discovery completed: no working executable found");
   return undefined;
 }
 

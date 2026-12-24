@@ -125,6 +125,7 @@ test("live macOS bootstrap, ROS install and environment smoke test", {
     const onError = error => { cleanup(); reject(error); };
     const onMessage = response => {
       if (response.type === "log") { process.stdout.write(response.text); return; }
+      if (response.type === "ready") { return; }
       cleanup();
       if (response.type === "error") { reject(new Error(response.message)); }
       else { resolve(response); }
