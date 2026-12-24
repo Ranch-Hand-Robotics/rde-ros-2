@@ -4,11 +4,13 @@
 import * as assert from "assert";
 
 import {
+  consumeEchoDocuments,
   createTopicEchoArguments,
   parseTopicEchoMessage,
   parseTopicFrequency
 } from "../../src/ros/ros2/topic-monitor";
 import {
+  cloneForWebview,
   createTopicMonitorHtml,
   isConsoleTopic,
   prepareTopicMessage,
@@ -53,6 +55,15 @@ enabled: true
       "/image",
       "--full-length"
     ]);
+  });
+
+  it("splits echo documents on a --- line and keeps separators inside values", () => {
+    const first = consumeEchoDocuments('note: "keep --- this"\nvalue: 1\n---\npartial');
+    assert.deepStrictEqual(first.messages, ['note: "keep --- this"\nvalue: 1']);
+    assert.strictEqual(first.rest, "partial");
+    const second = consumeEchoDocuments(first.rest + "\nvalue: 2\n---\n");
+    assert.deepStrictEqual(second.messages, ["partial\nvalue: 2"]);
+    assert.strictEqual(second.rest, "");
   });
 
   it("creates a CSP-protected webview and escapes topic metadata", () => {
@@ -128,6 +139,23 @@ enabled: true
     assert.ok(html.includes('const sgr = /\\x1b\\[([0-9;]*)m/g;'));
     assert.ok(html.includes("ansi-fg-31"));
     assert.ok(html.includes('data-console-stream="true"'));
+    assert.ok(html.includes('value="5"'));
+  });
+
+  it("shows a refresh slider and incremental renderer for generic topics", () => {
+    const html = createTopicMonitorHtml(
+      "vscode-webview:",
+      "/cmd_vel",
+      "geometry_msgs/msg/Twist",
+      100,
+      "test-nonce"
+    );
+
+    assert.ok(html.includes('data-generic-topic="true"'));
+    assert.ok(html.includes('value="10"'));
+    assert.ok(html.includes("requestAnimationFrame(flushMessages)"));
+    assert.ok(html.includes('createElement("details")'));
+    assert.ok(html.includes("body[data-generic-topic=\"true\"] .stream-rate"));
   });
 
   it("retains the latest messages in chronological order when its buffer wraps", () => {
@@ -165,42 +193,21 @@ enabled: true
     ]);
   });
 
-  it("encodes compressed images before sending them to the webview", () => {
-    const message = prepareTopicMessage(
-      {
-        timestamp: 1,
-        data: {
-          format: "jpeg",
-          data: [0, 1, 2, 255]
-        }
-      },
+  it("passes image bytes to the webview without base64 and transfers a copy", () => {
+    const compressed = prepareTopicMessage(
+      { timestamp: 1, data: { format: "jpeg", data: [0, 1, 2, 255] } },
       "sensor_msgs/msg/CompressedImage"
     );
-
-    assert.deepStrictEqual(message.data, {
-      format: "jpeg",
-      data: Buffer.from([0, 1, 2, 255]).toString("base64")
-    });
-  });
-
-  it("encodes raw image bytes for the webview preview", () => {
-    const message = prepareTopicMessage(
-      {
-        timestamp: 1,
-        data: {
-          width: 2,
-          height: 1,
-          data: [10, 20, 30, 40, 50, 60]
-        }
-      },
+    const raw = prepareTopicMessage(
+      { timestamp: 1, data: { width: 2, height: 1, data: [10, 20, 30, 40, 50, 60] } },
       "sensor_msgs/msg/Image"
     );
-
-    assert.deepStrictEqual(message.data, {
-      width: 2,
-      height: 1,
-      data: Buffer.from([10, 20, 30, 40, 50, 60]).toString("base64")
-    });
+    assert.deepStrictEqual((compressed.data as { data: Uint8Array }).data, Uint8Array.from([0, 1, 2, 255]));
+    assert.deepStrictEqual((raw.data as { data: Uint8Array }).data, Uint8Array.from([10, 20, 30, 40, 50, 60]));
+    const posted = cloneForWebview(raw);
+    assert.notStrictEqual((posted.message.data as { data: Uint8Array }).data, (raw.data as { data: Uint8Array }).data);
+    assert.strictEqual(posted.transfer[0], (posted.message.data as { data: Uint8Array }).data.buffer);
+    assert.deepStrictEqual(Buffer.from((posted.message.data as { data: Uint8Array }).data), Buffer.from([10, 20, 30, 40, 50, 60]));
   });
 
   it("preserves already encoded raw image data", () => {

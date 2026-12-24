@@ -67,7 +67,9 @@ Hover over any topic in the tree to see:
 
 ### Generic Messages
 
-Most ROS 2 message types are displayed as formatted JSON with syntax highlighting:
+Most ROS 2 message types are displayed as JSON. The newest small message is expanded; older messages stay collapsed until opened, and the view appends cards instead of redrawing the whole history. A refresh slider (1–30 Hz, default 10 Hz) decimates the stream in the subscriber before it is serialized.
+
+Generic topics use one shared `rclpy` process, not `ros2 topic echo`. That process resolves the message type, matches publisher QoS (including reliable and transient-local), and sends length-prefixed frames. Small messages are JSON. Primitive arrays of 4096 or more values are summarized instead of expanded. If that helper cannot start, the monitor falls back to `ros2 topic echo`.
 
 ```json
 {
@@ -93,9 +95,11 @@ the `RDEB` magic and little-endian metadata/payload lengths, followed by UTF-8 J
 metadata and raw sensor bytes. Python does not base64-encode the payload. Node
 checks the 64 KiB metadata and 32 MiB payload limits before allocating buffers and
 handles partial frames. Diagnostics use stderr; synchronous writes provide pipe
-backpressure. Point-cloud payloads stay binary through VS Code's typed-array
-webview transport into the renderer, without base64 conversion. Images retain
-their existing base64 webview boundary.
+backpressure. Point-cloud and image payloads stay binary through VS Code's typed-array
+webview transport. The extension transfers the underlying `ArrayBuffer` and
+keeps a copy for history. Raw 8-bit images are swizzled with 32-bit pixel
+writes. Compressed images are decoded with `createImageBitmap` when the
+webview provides it.
 
 ### PointCloud2 preview
 
@@ -150,7 +154,7 @@ no WebGL fallback or external rendering-library dependency.
 
 ## Tips
 
-- **Performance**: Monitoring many high-frequency topics may impact performance. Use pause controls when not actively viewing messages.
+- **Performance**: Generic topics are previewed at the refresh rate (default 10 Hz). Pause a topic when you do not need it. Very large arrays are summarized rather than pretty-printed.
 - **Message History**: Generic topics retain 100 messages by default; image previews retain only the latest frame.
 - **Auto-refresh**: The topic list automatically refreshes every 5 seconds to show new topics.
 
