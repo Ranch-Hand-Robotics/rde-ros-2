@@ -499,6 +499,12 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Never prompt to install ROS 2 for this workspace, even if not detected."
+                },
+                "ROS2.installProfile": {
+                    "type": "string",
+                    "enum": ["full", "desktop"],
+                    "default": "full",
+                    "description": "Packages installed by ROS2: Install ROS 2. full (default) installs desktop_full plus xacro, joint_state_publisher, joint_state_publisher_gui, ros2_control, ros2_controllers, ros_gz, the matching Gazebo control plugin, twist_mux, and rqt_robot_steering. desktop installs the smaller desktop metapackage and xacro."
                 }
             }
         },

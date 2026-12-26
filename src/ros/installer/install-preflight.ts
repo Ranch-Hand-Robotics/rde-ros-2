@@ -9,6 +9,9 @@ import { HealthTarget, runHealthProcess } from "./health-check";
 import { nativePreflight } from "./native-preflight";
 import { PreflightCheck, PreflightReport, PreflightRunner } from "./preflight-types";
 import { findPixi, pixiManifest, pixiPlatform } from "./pixi";
+import { aptRosPackages, RosInstallProfile } from "./ros-packages";
+
+export { aptRosPackages } from "./ros-packages";
 
 const gib = 1024 ** 3;
 
@@ -189,8 +192,10 @@ export function parseOsRelease(text: string): Record<string, string> {
 /** No sudo, package changes, repository writes, manifest writes, or automatic repair. */
 export async function preflightInstallation(
   target: HealthTarget,
-  services: PreflightServices = defaults
+  services: PreflightServices = defaults,
+  profile: RosInstallProfile = "full",
 ): Promise<PreflightReport> {
+  services = services ?? defaults;
   const checks: PreflightCheck[] = [];
   const add = (id: string, status: PreflightCheck["status"], detail: string, remediation?: string) =>
     checks.push({ id, status, detail, remediation });
@@ -314,11 +319,12 @@ export async function preflightInstallation(
           held.stdout.trim() ? `Held packages:\n${held.stdout}` : "No held packages.",
           held.stdout.trim() ? "Keep intentional holds. Any solver conflict involving held packages must be resolved manually." : undefined);
       }
-      const candidate = await services.run("apt-cache", ["policy", `ros-${target.distro}-desktop`]);
+      const packages = aptRosPackages(target.distro, services.arch, profile);
+      const candidate = await services.run("apt-cache", ["policy", ...packages]);
       if (candidate.error || candidate.exitCode !== 0) {
         add("apt-candidate", "blocked", candidate.error || candidate.stderr || "Unable to inspect ROS package candidates.", "Repair APT metadata before retrying.");
       } else if (/Candidate:\s+(?!\(none\))\S+/.test(candidate.stdout)) {
-        const plan = await services.run("apt-get", ["--simulate", "--no-remove", "install", `ros-${target.distro}-desktop`], 30000);
+        const plan = await services.run("apt-get", ["--simulate", "--no-remove", "install", ...packages], 30000);
         const conflict = plan.error || plan.exitCode !== 0 || /^Remv /m.test(plan.stdout);
         add("apt-plan", conflict ? "blocked" : "warning",
           `Simulated ROS package changes (no packages changed):\n${plan.error || ""}\n${plan.stdout}\n${plan.stderr}`,

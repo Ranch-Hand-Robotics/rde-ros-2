@@ -4,6 +4,13 @@ All notable changes to the Robot Developer Extensions for ROS 2 are documented i
 
 ## [Unreleased]
 
+### Added
+- ROS 2 installs default to a full environment: `desktop_full`, xacro, joint_state_publisher, joint_state_publisher_gui, ros2_control, ros2_controllers, ros_gz, the Gazebo ros2_control plugin, twist_mux, and rqt_robot_steering
+- `ROS2.installProfile` (`full` or `desktop`). `desktop` keeps the smaller desktop metapackage plus xacro
+
+### Changed
+- Humble on RoboStack win-64 installs `gazebo_ros2_control` because `gz_ros2_control` is not published for that platform. Humble on Ubuntu arm64 omits `gazebo_ros2_control` because that deb is amd64-only
+
 ## [1.3.0] - 2026-03-03
 
 ### Added
