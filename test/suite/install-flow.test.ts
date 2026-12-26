@@ -22,6 +22,20 @@ import * as pixiLocation from "../../src/ros/installer/pixi-location";
 import { installRos, checkRosInstallation, runInstallTerminal, preflightPixiEnvironment, createPixiTarget, confirmPixiBootstrap, ROS2_DISTROS } from "../../src/ros/installer/install-ros";
 import { InstallDiagnostics } from "../../src/ros/installer/install-diagnostics";
 
+describe("ROS installation command discovery", () => {
+  it("exposes the installation chooser and devcontainer handler in the command palette", async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../..", "package.json"), "utf8"));
+    const commands = await vscode.commands.getCommands(true);
+    for (const command of [extension.Commands.AddRosInstallation, extension.Commands.InstallRosContainer]) {
+      assert.ok(commands.includes(command), `Missing installation handler: ${command}`);
+      assert.ok(manifest.contributes.commands.some(entry => entry.command === command),
+        `Installation handler is not discoverable: ${command}`);
+    }
+    assert.ok(manifest.contributes.menus["view/title"].some(entry =>
+      entry.when === "view == ros2Distributions" && entry.command === extension.Commands.AddRosInstallation));
+  });
+});
+
 // Real orchestration with a nonexecuting terminal and deterministic health results.
 // No package-manager command is run by these tests.
 describe("ROS installation completion and validation", () => {

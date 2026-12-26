@@ -16,7 +16,7 @@ describe("Test script preparation", () => {
         test: manifest.scripts.test,
         pretest: "node step.js unexpected-pretest",
         build: "node step.js build",
-        "test-compile": "node step.js compile",
+        "test-compile": manifest.scripts["test-compile"].replace("tsc -p ./", "node step.js compile"),
       },
     }));
     fs.writeFileSync(path.join(fixture, ".npmrc"), "ignore-scripts=true\n");
@@ -70,6 +70,25 @@ if (step === "compile") {
   it("uses the same prepared test command for headless CI", () => {
     assert.strictEqual(manifest.scripts["headless-test"], "xvfb-run -a npm test");
   });
+
+  for (const failStep of ["", "compile"]) {
+    it(`removes stale test output before compilation (failure: ${!!failStep})`, () => {
+      fs.mkdirSync(path.join(fixture, "out/test"), { recursive: true });
+      const staleTest = path.join(fixture, "out/test/removed.test.js");
+      fs.writeFileSync(staleTest, 'throw new Error("stale test");');
+      const result = spawnSync("npm run test-compile --ignore-scripts", {
+        cwd: fixture,
+        shell: true,
+        encoding: "utf8",
+        timeout: 15000,
+        env: { ...process.env, RDE_TEST_FAIL_STEP: failStep },
+      });
+      assert.ifError(result.error);
+      assert.strictEqual(fs.existsSync(staleTest), false);
+      assert.strictEqual(result.status === 0, !failStep, result.stdout + result.stderr);
+      assert.strictEqual(fs.existsSync(path.join(fixture, "out/test/runTest.js")), !failStep);
+    });
+  }
 
   for (const withFailures of [false, true]) {
     it(`writes complete CI XML and preserves the test exit status (failures: ${withFailures})`, () => {

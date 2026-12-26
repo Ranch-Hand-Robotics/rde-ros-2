@@ -360,6 +360,8 @@ describe('Bundled ROS 2 AI customizations', () => {
     // The extension bundles JS and excludes node_modules. No npm process or network is needed.
     const packagedFiles = new Set((await listFiles({ cwd: root, packageManager: PackageManager.None }))
       .map(file => file.replace(/\\/g, '/')));
+    assert.ok(![...packagedFiles].some(file => file.startsWith('test-results/') || file === 'test-output.txt'),
+      'Do not package mutable test output');
     for (const customization of [...agents, ...skills]) {
       for (const file of [customization.file, ...localLinks(customization)]) {
         assert.ok(packagedFiles.has(file), `VSIX excludes required asset: ${file}`);

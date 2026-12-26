@@ -84,11 +84,11 @@ describe("Distribution view actions", () => {
 
   const item = (setup: string) => new RosDistributionItem("jazzy (pixi)", setup, false);
 
-  it("contributes install beside refresh and an inline trash action", async () => {
+  it("contributes installation choices beside refresh and an inline trash action", async () => {
     const manifest = JSON.parse(await fs.readFile(path.resolve(__dirname, "../../../package.json"), "utf8"));
     const { commands, menus } = manifest.contributes;
-    assert.strictEqual(commands.find(command => command.command === "ROS2.installRos").icon, "$(add)");
-    assert.ok(menus["view/title"].some(action => action.command === "ROS2.installRos" && action.when === "view == ros2Distributions" && action.group === "navigation@1"));
+    assert.strictEqual(commands.find(command => command.command === "ROS2.addInstallation").icon, "$(add)");
+    assert.ok(menus["view/title"].some(action => action.command === "ROS2.addInstallation" && action.when === "view == ros2Distributions" && action.group === "navigation@1"));
     assert.ok(menus["view/title"].some(action => action.command === "ROS2.distributions.refresh" && action.group === "navigation@2"));
     assert.strictEqual(commands.find(command => command.command === "ROS2.distributions.remove").icon, "$(trash)");
     assert.ok(menus["view/item/context"].some(action => action.command === "ROS2.distributions.remove" && action.when.includes(`viewItem == ${item(script).contextValue}`) && action.group === "inline"));

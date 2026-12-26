@@ -42,7 +42,10 @@ function loadWithMocks(filename, mocks) {
 
 const diagnosticModule = loadWithMocks(diagnosticsSource, {});
 const troubleshootingModule = loadWithMocks(path.join(root, "src/ros/install-troubleshooting-skill.ts"), {});
-const { pixiManifest } = loadWithMocks(path.join(root, "src/ros/installer/pixi.ts"), {});
+const rosPackages = loadWithMocks(path.join(root, "src/ros/installer/ros-packages.ts"), {});
+const { pixiManifest } = loadWithMocks(path.join(root, "src/ros/installer/pixi.ts"), {
+  "./ros-packages": rosPackages,
+});
 
 async function fixture(t, options = {}) {
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "rde-toolchain-installer-"));
@@ -128,6 +131,7 @@ async function fixture(t, options = {}) {
       refreshRosEnvironment: async () => {},
     },
     "./pixi": { pixiPlatform: () => "win-64", pixiManifest },
+    "./ros-packages": rosPackages,
     "./install-diagnostics": diagnosticModule,
     "../install-troubleshooting-skill": troubleshootingModule,
     "./pixi-location": { selectPixiInstallRoot: async () => directory, cachePixiInstallRoot: async () => {} },
