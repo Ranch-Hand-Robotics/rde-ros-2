@@ -3,12 +3,13 @@
 
 import * as vscode from "vscode";
 import * as path from "path";
-import * as fs from "fs";
 import * as extension from "../extension";
-import { rosApi } from "../ros/ros";
-import * as debug_manager from "../debugger/manager";
 import { TestDiscoveryUtils } from "./test-discovery-utils";
 import { RosTestRunner } from "./ros-test-runner";
+import {
+    checkDiscoveryCancellation, filterGitIgnoredFiles, findDiscoveryFiles,
+    isDiscoveryPathExcluded, readDiscoveryFile
+} from "./test-discovery-search";
 
 /**
  * Represents different types of ROS 2 tests
@@ -45,6 +46,12 @@ export class RosTestProvider {
     private testDataMap = new Map<string, RosTestData>();
     private readonly testRunner: RosTestRunner;
     private isDiscovering = false;
+    private disposed = false;
+    private discoveryCancellation?: vscode.CancellationTokenSource;
+    private refreshTimer?: ReturnType<typeof setTimeout>;
+    private firstEventAt = 0;
+    private pendingRefresh = false;
+    private changedFiles = new Map<string, vscode.Uri>();
 
     constructor(private context: vscode.ExtensionContext) {
         this.testController = vscode.tests.createTestController(
@@ -79,6 +86,19 @@ export class RosTestProvider {
         );
 
         this.disposables.push(this.testController);
+        const watcher = vscode.workspace.createFileSystemWatcher('**/{test_*,*_test,*Test}.{py,cpp,launch.py}');
+        const onChange = (uri: vscode.Uri) => {
+            if (this.disposed || isDiscoveryPathExcluded(uri)) {
+                return;
+            }
+            // Bound memory even when a tool rewrites thousands of source files.
+            if (this.changedFiles.size < 5000) {
+                this.changedFiles.set(uri.toString(), uri);
+            }
+            this.scheduleRefresh();
+        };
+        this.disposables.push(watcher, watcher.onDidCreate(onChange),
+            watcher.onDidChange(onChange), watcher.onDidDelete(onChange));
         
         // Initial test discovery (fire and forget, but will complete asynchronously)
         this.discoverTests().catch((error) => {
@@ -86,61 +106,38 @@ export class RosTestProvider {
         });
     }
 
-    /**
-     * Check if a file path should be excluded based on testExcludeFolders setting
-     */
-    private isPathExcluded(filePath: string, workspaceRoot: string): boolean {
-        const config = vscode.workspace.getConfiguration('ROS2');
-        const excludeFolders: string[] = config.get('testExcludeFolders', []);
-        
-        if (excludeFolders.length === 0) {
-            return false;
+    private scheduleRefresh(): void {
+        if (this.disposed) {
+            return;
         }
-        
-        // Resolve variables in exclude paths
-        const resolvedExcludeFolders = excludeFolders.map(excludePath => {
-            // Replace ${workspaceFolder} with actual workspace root
-            let resolved = excludePath.replace(/\$\{workspaceFolder\}/g, workspaceRoot);
-            
-            // If path is not absolute, make it relative to workspace root
-            if (!path.isAbsolute(resolved)) {
-                resolved = path.join(workspaceRoot, resolved);
-            }
-            
-            // Normalize path for comparison
-            return path.normalize(resolved);
-        });
-        
-        const normalizedFilePath = path.normalize(filePath);
-        
-        // Check if file is under any excluded folder
-        for (const excludeFolder of resolvedExcludeFolders) {
-            // Ensure we match complete folder boundaries by checking for path separator
-            if (normalizedFilePath === excludeFolder || 
-                normalizedFilePath.startsWith(excludeFolder + path.sep)) {
-                return true;
-            }
+        this.pendingRefresh = true;
+        if (this.isDiscovering) {
+            return;
         }
-        
-        return false;
-    }
-
-    /**
-     * Log that a test file was skipped due to exclusion
-     */
-    private logExcludedFile(filePath: string, workspaceRoot: string): void {
-        extension.outputChannel.appendLine(
-            `  Skipped ${path.relative(workspaceRoot, filePath)} - path excluded by testExcludeFolders setting`
-        );
+        if (this.refreshTimer) {
+            clearTimeout(this.refreshTimer);
+        }
+        this.firstEventAt = this.firstEventAt || Date.now();
+        this.refreshTimer = setTimeout(() => {
+            this.refreshTimer = undefined;
+            this.firstEventAt = 0;
+            void this.discoverTests(true);
+        }, Math.max(0, Math.min(500, 2000 - (Date.now() - this.firstEventAt))));
     }
 
     /**
      * Discover all ROS 2 tests in the workspace
      */
-    private async discoverTests(): Promise<void> {
+    private async discoverTests(fromWatcher = false): Promise<void> {
+        if (this.disposed) {
+            return;
+        }
         if (this.isDiscovering) {
-            extension.outputChannel.appendLine(`Test discovery already in progress, skipping...`);
-            return; // Skip if already discovering
+            this.pendingRefresh = true;
+            if (!fromWatcher) {
+                this.discoveryCancellation?.cancel();
+            }
+            return;
         }
 
         if (!vscode.workspace.workspaceFolders) {
@@ -149,8 +146,24 @@ export class RosTestProvider {
         }
 
         this.isDiscovering = true;
+        this.pendingRefresh = false;
+        if (this.refreshTimer) {
+            clearTimeout(this.refreshTimer);
+            this.refreshTimer = undefined;
+        }
+        this.firstEventAt = 0;
+        const changedFiles = [...this.changedFiles.values()];
+        this.changedFiles.clear();
+        const cancellation = new vscode.CancellationTokenSource();
+        this.discoveryCancellation = cancellation;
+        const timeout = setTimeout(() => cancellation.cancel(), 10000);
+        const token = cancellation.token;
         
         try {
+            if (fromWatcher && changedFiles.length &&
+                !(await filterGitIgnoredFiles(changedFiles, token)).length) {
+                return;
+            }
             extension.outputChannel.appendLine(`Discovering ROS 2 tests...`);
             const workspaceRoot = vscode.workspace.workspaceFolders[0].uri.fsPath;
             extension.outputChannel.appendLine(`  Workspace root: ${workspaceRoot}`);
@@ -162,9 +175,10 @@ export class RosTestProvider {
             
             // Discover different types of tests
             extension.outputChannel.appendLine(`  Searching for Python tests...`);
-            await this.discoverPythonTests(workspaceRoot, newTestItemMap, newTestDataMap, newRootItems);
+            await this.discoverPythonTests(workspaceRoot, newTestItemMap, newTestDataMap, newRootItems, token);
             extension.outputChannel.appendLine(`  Searching for C++ tests...`);
-            await this.discoverCppTests(workspaceRoot, newTestItemMap, newTestDataMap, newRootItems);
+            await this.discoverCppTests(workspaceRoot, newTestItemMap, newTestDataMap, newRootItems, token);
+            checkDiscoveryCancellation(token);
             
             // SUCCESS: Now update state with discovered tests
             this.testItemMap = newTestItemMap;
@@ -177,7 +191,13 @@ export class RosTestProvider {
             extension.outputChannel.appendLine(`Stack trace: ${error.stack}`);
             // NOTE: Do NOT clear items on error - keep the previous state
         } finally {
+            clearTimeout(timeout);
+            cancellation.dispose();
+            this.discoveryCancellation = undefined;
             this.isDiscovering = false;
+            if (this.pendingRefresh) {
+                this.scheduleRefresh();
+            }
         }
     }
 
@@ -188,22 +208,15 @@ export class RosTestProvider {
         workspaceRoot: string,
         testItemMap: Map<string, vscode.TestItem>,
         testDataMap: Map<string, RosTestData>,
-        rootItems: vscode.TestItem[]
+        rootItems: vscode.TestItem[],
+        token: vscode.CancellationToken
     ): Promise<void> {
-        const testFiles = await vscode.workspace.findFiles(
-            '**/test_*.py'
-        );
+        const testFiles = await findDiscoveryFiles('**/test_*.py', token);
 
         for (const fileUri of testFiles) {
+            await new Promise<void>(resolve => setTimeout(resolve, 0));
+            checkDiscoveryCancellation(token);
             const filePath = fileUri.fsPath;
-            
-            // Skip if path is excluded
-            if (this.isPathExcluded(filePath, workspaceRoot)) {
-                this.logExcludedFile(filePath, workspaceRoot);
-                continue;
-            }
-            
-            const relativePath = path.relative(workspaceRoot, filePath);
             
             // Extract package name from path structure
             const packageName = TestDiscoveryUtils.findPackageName(filePath);
@@ -224,7 +237,7 @@ export class RosTestProvider {
             testItemMap.set(fileItem.id, fileItem);
             
             // Parse file for individual test methods using utility
-            this.parsePythonTestFile(fileItem, filePath, testItemMap, testDataMap);
+            await this.parsePythonTestFile(fileItem, filePath, testItemMap, testDataMap, token);
             
             // Only add to root items if the file contains tests
             if (fileItem.children.size > 0) {
@@ -246,20 +259,15 @@ export class RosTestProvider {
         workspaceRoot: string,
         testItemMap: Map<string, vscode.TestItem>,
         testDataMap: Map<string, RosTestData>,
-        rootItems: vscode.TestItem[]
+        rootItems: vscode.TestItem[],
+        token: vscode.CancellationToken
     ): Promise<void> {
-        const testFiles = await vscode.workspace.findFiles(
-            '**/{test_*,*_test,*Test}.cpp'
-        );
+        const testFiles = await findDiscoveryFiles('**/{test_*,*_test,*Test}.cpp', token);
 
         for (const fileUri of testFiles) {
+            await new Promise<void>(resolve => setTimeout(resolve, 0));
+            checkDiscoveryCancellation(token);
             const filePath = fileUri.fsPath;
-            
-            // Skip if path is excluded
-            if (this.isPathExcluded(filePath, workspaceRoot)) {
-                this.logExcludedFile(filePath, workspaceRoot);
-                continue;
-            }
             
             const packageName = TestDiscoveryUtils.findPackageName(filePath);
 
@@ -279,7 +287,7 @@ export class RosTestProvider {
             testItemMap.set(fileItem.id, fileItem);
             
             // Parse file for individual test cases
-            await this.parseCppTestFile(fileItem, filePath, testItemMap, testDataMap);
+            await this.parseCppTestFile(fileItem, filePath, testItemMap, testDataMap, token);
             
             // Only add to root items if the file contains tests
             if (fileItem.children.size > 0) {
@@ -297,14 +305,20 @@ export class RosTestProvider {
     /**
      * Parse Python test file to extract individual test methods
      */
-    private parsePythonTestFile(
+    private async parsePythonTestFile(
         fileItem: vscode.TestItem,
         filePath: string,
         testItemMap: Map<string, vscode.TestItem>,
-        testDataMap: Map<string, RosTestData>
-    ): void {
+        testDataMap: Map<string, RosTestData>,
+        token: vscode.CancellationToken
+    ): Promise<void> {
         try {
-            const testElements = TestDiscoveryUtils.parsePythonTestFile(filePath);
+            const source = await readDiscoveryFile(fileItem.uri, token);
+            if (source === undefined) {
+                extension.outputChannel.appendLine(`Skipped oversized test file: ${filePath}`);
+                return;
+            }
+            const testElements = TestDiscoveryUtils.parsePythonTestFile(filePath, source);
             
             for (const element of testElements) {
                 if (element.type === 'method') {
@@ -332,6 +346,7 @@ export class RosTestProvider {
                 }
             }
         } catch (error) {
+            checkDiscoveryCancellation(token);
             extension.outputChannel.appendLine(`Failed to parse Python test file ${filePath}: ${error.message}`);
         }
     }
@@ -339,14 +354,20 @@ export class RosTestProvider {
     /**
      * Parse C++ test file to extract individual test cases
      */
-    private parseCppTestFile(
+    private async parseCppTestFile(
         fileItem: vscode.TestItem,
         filePath: string,
         testItemMap: Map<string, vscode.TestItem>,
-        testDataMap: Map<string, RosTestData>
-    ): void {
+        testDataMap: Map<string, RosTestData>,
+        token: vscode.CancellationToken
+    ): Promise<void> {
         try {
-            const testCases = TestDiscoveryUtils.parseCppTestFile(filePath);
+            const source = await readDiscoveryFile(fileItem.uri, token);
+            if (source === undefined) {
+                extension.outputChannel.appendLine(`Skipped oversized test file: ${filePath}`);
+                return;
+            }
+            const testCases = TestDiscoveryUtils.parseCppTestFile(filePath, source);
             
             for (const testCase of testCases) {
                 const testId = `${fileItem.id}::${testCase.suite}::${testCase.name}`;
@@ -372,6 +393,7 @@ export class RosTestProvider {
                 fileItem.children.add(testItem);
             }
         } catch (error) {
+            checkDiscoveryCancellation(token);
             extension.outputChannel.appendLine(`Failed to parse C++ test file ${filePath}: ${error.message}`);
         }
     }
@@ -508,6 +530,12 @@ export class RosTestProvider {
      * Dispose of resources
      */
     public dispose(): void {
+        this.disposed = true;
+        if (this.refreshTimer) {
+            clearTimeout(this.refreshTimer);
+        }
+        this.changedFiles.clear();
+        this.discoveryCancellation?.cancel();
         this.disposables.forEach(d => d.dispose());
     }
 

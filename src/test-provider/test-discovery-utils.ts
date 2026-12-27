@@ -15,7 +15,7 @@ export class TestDiscoveryUtils {
     /**
      * Parse Python test file to find test classes and methods
      */
-    static parsePythonTestFile(filePath: string): Array<{
+    static parsePythonTestFile(filePath: string, source?: string): Array<{
         name: string;
         type: 'class' | 'method';
         line: number;
@@ -29,7 +29,7 @@ export class TestDiscoveryUtils {
         }> = [];
         
         try {
-            const content = fs.readFileSync(filePath, 'utf8');
+            const content = source === undefined ? fs.readFileSync(filePath, 'utf8') : source;
             const lines = content.split('\n');
             
             let currentClass: string | null = null;
@@ -96,7 +96,7 @@ export class TestDiscoveryUtils {
     /**
      * Parse C++ test file to find TEST and TEST_F cases
      */
-    static parseCppTestFile(filePath: string): Array<{
+    static parseCppTestFile(filePath: string, source?: string): Array<{
         name: string;
         suite: string;
         line: number;
@@ -110,7 +110,7 @@ export class TestDiscoveryUtils {
         }> = [];
         
         try {
-            const content = fs.readFileSync(filePath, 'utf8');
+            const content = source === undefined ? fs.readFileSync(filePath, 'utf8') : source;
             const lines = content.split('\n');
             
             for (let i = 0; i < lines.length; i++) {
