@@ -19,10 +19,9 @@ export function run(): Promise<void> {
         ui: 'bdd',
         color: true,
         timeout: 20000, // 20 second timeout for tests
-        reporter: 'mocha-junit-reporter',
+        reporter: 'xunit',
         reporterOptions: {
-            mochaFile: path.resolve(testResultsDir, 'junit.xml'),
-            toConsole: true
+            output: path.resolve(testResultsDir, 'junit.xml')
         }
     });
 

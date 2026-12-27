@@ -2,6 +2,8 @@
 .vscode-test/**
 out/**
 test/**
+test-results/**
+test-output.txt
 src/**
 **/*.map
 node_modules/**

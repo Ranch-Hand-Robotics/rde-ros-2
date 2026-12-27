@@ -96,7 +96,7 @@ describe('Build Environment Utils - Path Conversion', () => {
             
             const relativePath = makeWorkspaceRelative(absolutePath, workspaceRoot);
             
-            assert.strictEqual(relativePath, 'build/my_package');
+            assert.strictEqual(relativePath, path.join('build', 'my_package'));
         });
 
         it('should handle install directory paths', () => {
@@ -105,7 +105,7 @@ describe('Build Environment Utils - Path Conversion', () => {
             
             const relativePath = makeWorkspaceRelative(absolutePath, workspaceRoot);
             
-            assert.strictEqual(relativePath, 'install/my_package/lib/python3.12/site-packages');
+            assert.strictEqual(relativePath, path.join('install', 'my_package', 'lib', 'python3.12', 'site-packages'));
         });
 
         it('should keep external paths as absolute', () => {
@@ -168,7 +168,7 @@ describe('Build Environment Utils - Path Conversion', () => {
             const relativePath = makeWorkspaceRelative(absolutePath, workspaceRoot);
             
             // Should normalize and convert correctly
-            assert.strictEqual(relativePath, 'build/my_package');
+            assert.strictEqual(relativePath, path.join('build', 'my_package'));
         });
     });
 });

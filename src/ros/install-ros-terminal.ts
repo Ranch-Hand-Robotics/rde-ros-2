@@ -2,10 +2,11 @@
 // Licensed under the MIT License.
 
 import * as vscode from "vscode";
-import * as path from "path";
 import * as fs from "fs";
+import * as os from "os";
 import * as extension from "../extension";
 import { RosDistro } from "./install-ros";
+import { loadInstallTroubleshootingSkill } from "./install-troubleshooting-skill";
 
 /**
  * Maximum length for environment variable values in diagnostic output
@@ -92,25 +93,9 @@ export async function offerCopilotHelp(distro: RosDistro, installLogPath?: strin
       return;
     }
 
-    // Read the troubleshooting prompt
-    const promptPath = path.join(
-      extension.extPath,
-      "assets",
-      "prompts",
-      "ros-install-troubleshooting.md"
-    );
-
-    let systemPrompt = "";
-    try {
-      systemPrompt = await fs.promises.readFile(promptPath, "utf-8");
-    } catch (err) {
-      extension.outputChannel.appendLine(
-        `Warning: Could not load troubleshooting prompt from ${promptPath}: ${err}`
-      );
-    }
+    const systemPrompt = await loadInstallTroubleshootingSkill(extension.extPath);
 
     // Gather diagnostic information
-    const os = require("os");
     const osInfo = `${process.platform} ${process.arch} (${os.release()})`;
     const envInfo = JSON.stringify(
       {
@@ -155,9 +140,7 @@ ${installLogSnippet}
 
 Can you help diagnose what went wrong and provide steps to fix the installation?`;
 
-    const fullPrompt = systemPrompt
-      ? `${systemPrompt}\n\n---\n\n${userPrompt}`
-      : userPrompt;
+    const fullPrompt = `${systemPrompt}\n\n---\n\n${userPrompt}`;
 
     // Copy the prompt to the clipboard and open Copilot Chat.
     // VS Code's "workbench.action.chat.open" command does not accept a "query" parameter,

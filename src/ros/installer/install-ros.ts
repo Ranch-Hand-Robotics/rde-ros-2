@@ -17,6 +17,7 @@ import { aptRosPackages, preflightInstallation, removeIncompletePixiTarget, runP
 import { cachePixiInstallRoot, getPixiInstallRoot, selectPixiInstallRoot } from "./pixi-location";
 import { PreflightCheck } from "./preflight-types";
 import { activateWindowsToolchain, WINDOWS_BUILD_TOOLS_COMMAND } from "../windows-toolchain";
+import { loadInstallTroubleshootingSkill } from "../install-troubleshooting-skill";
 
 
 /**
@@ -834,7 +835,8 @@ async function offerCopilotHelp(diagnostics: InstallDiagnostics): Promise<void> 
     if (!selected) {
       return;
     }
-    const prompt = await diagnostics.troubleshootingPrompt(selected.id);
+    const guidance = await loadInstallTroubleshootingSkill(extension.extPath);
+    const prompt = `${guidance}\n\n---\n\n${await diagnostics.troubleshootingPrompt(selected.id)}`;
     const document = await vscode.workspace.openTextDocument({ language: "markdown", content: prompt });
     await vscode.window.showTextDocument(document, { preview: false });
     const choice = await vscode.window.showWarningMessage(
