@@ -29,8 +29,15 @@ The extension automatically discovers tests by scanning for test files matching 
 * C++: `test_*.cpp`, `*_test.cpp`, `*Test.cpp`
 
 Tests are refreshed automatically when test files are created, modified, or deleted.
+Changes are debounced for 500 ms (at most 2 seconds during continuous edits), and only one discovery runs at a time.
+Discovery yields between files and stops after 10 seconds or 5,000 candidate files per language, keeping the previous test tree on an aborted scan.
+Files larger than 1 MiB are skipped. Discovery limits and failures are reported in the ROS output channel; narrow `ROS2.testExcludeFolders` and refresh if a limit is reached.
 
 ### Filtering Test Discovery
+
+Discovery automatically excludes `.venv`, `venv`, `.env`, `env`, `__pycache__`, `.git`, `build`, `builds`, `log`, `logs`, `install`, `installs`, and `node_modules` directories.
+It also respects `files.exclude`, unconditional `search.exclude` patterns, and Git ignore rules when Git is available.
+Events inside generated or Git-ignored folders do not trigger rediscovery.
 
 You can exclude specific folders from test discovery to prevent third-party or submodule tests from appearing in the Test Explorer. Configure this in your workspace settings:
 

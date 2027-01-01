@@ -6,8 +6,34 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { TestDiscoveryUtils } from '../../src/test-provider/test-discovery-utils';
 import { TestType } from '../../src/test-provider/ros-test-provider';
+import * as vscode from 'vscode';
+import { findDiscoveryFiles } from '../../src/test-provider/test-discovery-search';
 
 describe('ROS 2 Test Provider Tests', () => {
+    it('discovery excludes generated trees while retaining source Python and C++ tests', async () => {
+        const folder = vscode.workspace.workspaceFolders?.[0];
+        assert.ok(folder, 'Requires the test workspace');
+        const root = fs.mkdtempSync(path.join(folder.uri.fsPath, 'discovery-'));
+        const tokenSource = new vscode.CancellationTokenSource();
+        const directories = ['.venv', 'venv', 'build', 'log', 'install', 'node_modules', 'src'];
+        try {
+            for (const directory of directories) {
+                const target = path.join(root, directory);
+                fs.mkdirSync(target);
+                fs.writeFileSync(path.join(target, 'test_discovery.py'), 'def test_works():\n    pass\n');
+                fs.writeFileSync(path.join(target, 'test_discovery.cpp'), 'TEST(Suite, Works) {}\n');
+            }
+            for (const pattern of ['**/test_*.py', '**/test_*.cpp']) {
+                const files = await findDiscoveryFiles(pattern, tokenSource.token);
+                const matches = files.filter(uri => uri.fsPath.startsWith(root + path.sep));
+                assert.strictEqual(matches.length, 1, 'Only source tests should be discovered');
+                assert.strictEqual(path.dirname(matches[0].fsPath), path.join(root, 'src'));
+            }
+        } finally {
+            tokenSource.dispose();
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
     
     it('TestDiscoveryUtils.isTestFile identifies Python test files correctly', () => {
         // Positive cases
