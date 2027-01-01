@@ -140,6 +140,7 @@ async function harness(t) {
       getSetupScriptExtension: () => process.platform === "win32" ? ".bat" : ".bash",
     },
     "./build-tool/build-tool": { determineBuildTool: async () => { h.activations++; return false; } },
+    "./ros/workspace-install-watcher": { watchWorkspaceInstall: disposable },
     "./ros/ros": { selectROSApi() {}, rosApi: { setContext() {}, activateCoreMonitor: disposable } },
     "./build-tool/ros-shell": { registerRosShellTaskProvider: () => [] },
     "./debugger/manager": { registerRosDebugManager() {} },

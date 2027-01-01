@@ -34,6 +34,7 @@ import { TopicTreeDataProvider } from "./ros/topic-tree/topic-tree-provider";
 import { TopicTreeItem } from "./ros/topic-tree/topic-tree-item";
 import { TopicWebviewManager } from "./ros/ros2/topic-webview";
 import { buildInstallPrefixes, buildParentScripts, cleanBuildEnvironment, isWorkspaceInstall, RosBuildOptions, sameBuildScript } from "./ros/build-environment";
+import { watchWorkspaceInstall } from "./ros/workspace-install-watcher";
 
 import * as mcp from "./mcp";
 
@@ -218,6 +219,10 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Activate components when the ROS env is changed.
     context.subscriptions.push(onDidChangeEnv(activateEnvironment.bind(null, context)));
+    context.subscriptions.push(watchWorkspaceInstall(async () => {
+        await environmentActivation;
+        await activateEnvironment(context);
+    }, error => outputChannel.appendLine(`Failed to refresh workspace install: ${error instanceof Error ? error.message : String(error)}`)));
 
     // Keep workspace visibility context updated.
     context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => {
@@ -377,9 +382,7 @@ export async function activate(context: vscode.ExtensionContext) {
     });
 
     vscode.commands.registerCommand(Commands.UpdatePythonPath, () => {
-        ensureErrorMessageOnException(() => {
-            ros_build_utils.updatePythonPath(context);
-        });
+        return ensureErrorMessageOnException(() => ros_build_utils.updatePythonPath(context));
     });
 
     vscode.commands.registerCommand(Commands.Rosrun, () => {
@@ -1077,17 +1080,6 @@ async function activateEnvironmentImpl(context: vscode.ExtensionContext) {
 
     debug_manager.registerRosDebugManager(context);
 
-    // Register commands dependent on a workspace
-    if (buildToolDetected) {
-        subscriptions.push(
-            vscode.tasks.onDidEndTask((event: vscode.TaskEndEvent) => {
-                if (buildtool.isROSBuildTask(event.execution.task)) {
-                    sourceRosAndWorkspace();
-                }
-            }),
-        );
-    }
-
     // Generate config files if they don't already exist, but only for workspaces
     if (buildToolDetected) {
         await ros_build_utils.createConfigFiles();
@@ -1209,35 +1201,26 @@ async function sourceRosAndWorkspace(
     // Keep the runtime/debug sourcing and its error reporting below unchanged.
     if (forBuild) { return newEnv; }
 
-    let workspaceOverlayPath: string = "";
-    // Source the workspace setup over the top.
-
     if (newEnv && (newEnv as Record<string, string>).ROS_VERSION === "1") {
         outputChannel.appendLine(`RDE ROS 2 does not support ROS 1`);
-    } else if (newEnv && vscode.workspace.rootPath) {    // FUTURE: Revisit if ROS_VERSION changes - not clear it will be called 3
-        if (!await exists(workspaceOverlayPath)) {
-            workspaceOverlayPath = path.join(`${vscode.workspace.rootPath}`, "install");
+    } else if (newEnv) {
+        const folders = vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath)
+            ?? (vscode.workspace.rootPath ? [vscode.workspace.rootPath] : []);
+        for (const folder of folders) {
+            const wsSetupScript = path.join(folder, "install", `setup${ros_utils.getSetupScriptExtension()}`);
+            if (await exists(wsSetupScript)) {
+                outputChannel.appendLine(`Workspace overlay path: ${wsSetupScript}`);
+                try {
+                    newEnv = await ros_utils.sourceSetupFile(wsSetupScript, newEnv, strictRuntime);
+                } catch (err) {
+                    reportFailure(wsSetupScript, err);
+                    if (strictRuntime) { throw err; }
+                    vscode.window.showErrorMessage("Failed to source the workspace setup file. See Output > ROS 2 for the cause.");
+                }
+            } else {
+                outputChannel.appendLine(`Not sourcing workspace does not exist yet: ${wsSetupScript}. Need to build workspace.`);
+            }
         }
-    }
-
-    let wsSetupScript: string = path.format({
-        dir: workspaceOverlayPath,
-        name: "setup",
-        ext: ros_utils.getSetupScriptExtension(),
-    });
-
-    if (workspaceOverlayPath && await exists(wsSetupScript)) {
-        outputChannel.appendLine(`Workspace overlay path: ${wsSetupScript}`);
-
-        try {
-            newEnv = await ros_utils.sourceSetupFile(wsSetupScript, newEnv, strictRuntime);
-        } catch (err) {
-            reportFailure(wsSetupScript, err);
-            if (strictRuntime) { throw err; }
-            vscode.window.showErrorMessage("Failed to source the workspace setup file. See Output > ROS 2 for the cause.");
-        }
-    } else if (workspaceOverlayPath) {
-        outputChannel.appendLine(`Not sourcing workspace does not exist yet: ${wsSetupScript}. Need to build workspace.`);
     }
 
     if (strictRuntime && (newEnv?.ROS_VERSION !== "2" || !newEnv.ROS_DISTRO)) {

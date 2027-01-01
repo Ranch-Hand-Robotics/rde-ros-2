@@ -35,19 +35,12 @@ const PYTHON_ANALYSIS_PATHS = "python.analysis.extraPaths";
  * Creates missing config files and refreshes the managed ROS C++ configuration.
  */
 export async function createConfigFiles() {
-    const config = vscode.workspace.getConfiguration();
-
-    // Update the Python autocomplete paths if required.
-    if (config.get(PYTHON_AUTOCOMPLETE_PATHS, []).length === 0) {
-        updatePythonAutoCompletePathInternal();
+    await updatePythonPaths(true);
+    const folders = vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath)
+        ?? (vscode.workspace.rootPath ? [vscode.workspace.rootPath] : []);
+    for (const folder of folders) {
+        await updateCppPropertiesInternal(true, folder);
     }
-
-    // Update the Python analysis paths if required.
-    if (config.get(PYTHON_ANALYSIS_PATHS, []).length === 0) {
-        updatePythonAnalysisPathInternal();
-    }
-
-    await updateCppPropertiesInternal(true);
 }
 
 export async function updateCppProperties(context: vscode.ExtensionContext): Promise<void> {
@@ -60,8 +53,7 @@ export async function updateCppProperties(context: vscode.ExtensionContext): Pro
 /**
  * Updates the `c_cpp_properties.json` file with ROS include paths.
  */
-async function updateCppPropertiesInternal(managedOnly = false): Promise<void> {
-    const workspaceRoot = vscode.workspace.rootPath;
+async function updateCppPropertiesInternal(managedOnly = false, workspaceRoot = vscode.workspace.rootPath): Promise<void> {
     if (!workspaceRoot) {
         return;
     }
@@ -86,7 +78,7 @@ async function updateCppPropertiesInternal(managedOnly = false): Promise<void> {
         return;
     }
     let includes = await rosApi.getIncludeDirs();
-    const workspaceIncludes = await rosApi.getWorkspaceIncludeDirs(vscode.workspace.rootPath);
+    const workspaceIncludes = await rosApi.getWorkspaceIncludeDirs(workspaceRoot);
     includes = includes.concat(workspaceIncludes);
 
     if (process.platform === "linux") {
@@ -137,7 +129,7 @@ async function updateCppPropertiesInternal(managedOnly = false): Promise<void> {
     }
 
     // Ensure the ".vscode" directory exists then update the C++ path.
-    const dir = path.join(vscode.workspace.rootPath, ".vscode");
+    const dir = path.join(workspaceRoot, ".vscode");
 
     if (!await exists(dir)) {
         await fsPromises.mkdir(dir, { recursive: true });
@@ -150,44 +142,33 @@ async function updateCppPropertiesInternal(managedOnly = false): Promise<void> {
     await fsPromises.writeFile(filename, applyEdits(content, edits), 'utf8');
 }
 
-export function updatePythonPath(context: vscode.ExtensionContext) {
+export async function updatePythonPath(context: vscode.ExtensionContext) {
     const reporter = telemetry.getReporter();
     reporter.sendTelemetryCommand(extension.Commands.UpdatePythonPath);
 
-    updatePythonAutoCompletePathInternal();
-    updatePythonAnalysisPathInternal();
+    await updatePythonPaths();
 }
 
 /**
  * Updates the python autocomplete path to support ROS.
  */
-function updatePythonAutoCompletePathInternal() {
-    const pythonPaths = extension.env.PYTHONPATH ? extension.env.PYTHONPATH.split(path.delimiter) : [];
-    const workspaceRoot = vscode.workspace.rootPath;
-    
-    // Convert absolute paths to relative paths where possible
-    // Filter before conversion to remove empty strings from PYTHONPATH
-    const relativePaths = pythonPaths
-        .filter((p: string) => p.trim() !== "")
-        .map((p: string) => makeWorkspaceRelative(p, workspaceRoot));
-    
-    vscode.workspace.getConfiguration().update(PYTHON_AUTOCOMPLETE_PATHS, relativePaths);
-}
-
-/**
- * Updates the python analysis path to support ROS.
- */
-function updatePythonAnalysisPathInternal() {
-    const pythonPaths = extension.env.PYTHONPATH ? extension.env.PYTHONPATH.split(path.delimiter) : [];
-    const workspaceRoot = vscode.workspace.rootPath;
-    
-    // Convert absolute paths to relative paths where possible
-    // Filter before conversion to remove empty strings from PYTHONPATH
-    const relativePaths = pythonPaths
-        .filter((p: string) => p.trim() !== "")
-        .map((p: string) => makeWorkspaceRelative(p, workspaceRoot));
-    
-    vscode.workspace.getConfiguration().update(PYTHON_ANALYSIS_PATHS, relativePaths);
+async function updatePythonPaths(preserveExisting = false): Promise<void> {
+    const pythonPaths: string[] = extension.env?.PYTHONPATH?.split(path.delimiter) ?? [];
+    const folders = vscode.workspace.workspaceFolders?.map(folder => folder.uri)
+        ?? (vscode.workspace.rootPath ? [vscode.Uri.file(vscode.workspace.rootPath)] : []);
+    for (const folder of folders) {
+        const relativePaths = pythonPaths
+            .filter(p => p.trim() !== "")
+            .map(p => makeWorkspaceRelative(p, folder.fsPath));
+        const config = vscode.workspace.getConfiguration(undefined, folder);
+        for (const setting of [PYTHON_AUTOCOMPLETE_PATHS, PYTHON_ANALYSIS_PATHS]) {
+            const existing = config.get<string[]>(setting, []);
+            const updated = [...new Set(preserveExisting ? [...existing, ...relativePaths] : relativePaths)];
+            if (JSON.stringify(existing) !== JSON.stringify(updated)) {
+                await config.update(setting, updated, vscode.ConfigurationTarget.WorkspaceFolder);
+            }
+        }
+    }
 }
 
 function getCppStandard() {
