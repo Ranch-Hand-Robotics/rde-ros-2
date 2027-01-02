@@ -63,7 +63,7 @@ function discovery(files = [], platform = "win32", root = "D:\\cached ROS") {
     path: platformPath,
     "./installer/pixi-location": { getPixiInstallRoot: () => root },
   });
-  return { ...provider, promises };
+  return { ...provider, promises, addFile: filename => existing.add(normalize(filename)) };
 }
 
 const cachedSetup = "D:\\cached ROS\\lyrical\\.pixi\\envs\\lyrical\\Library\\local_setup.bat";
@@ -157,7 +157,7 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
   const logs = [];
   const statuses = [];
   const h = { sourced, sourceCalls, logs, statuses, discoveries: 0, panels: [], errors: [],
-    probes: [], registrations: [], activeProviders: new Set(), events: [] };
+    probes: [], registrations: [], activeProviders: new Set(), events: [], configRefreshes: [] };
   const config = { get: (key, fallback) => ({ distro: configured, rosSetupScript: explicit })[key] ?? fallback };
   const disposable = () => ({ dispose() {} });
   const context = { subscriptions: [], extensionPath: "C:\\fixture extension" };
@@ -249,7 +249,11 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
       determineBuildTool: async () => buildToolDetected,
       BuildTool: { registerTaskProvider: () => assert.fail("Windows must not register a second provider after sourcing") },
     },
-    "./ros/build-env-utils": { createConfigFiles() {} },
+    "./ros/build-env-utils": { createConfigFiles() { h.configRefreshes.push({ ...extension.env }); } },
+    "./ros/workspace-install-watcher": { watchWorkspaceInstall: refresh => {
+      h.refreshInstall = refresh;
+      return disposable();
+    } },
     "./ros/ros": {
       selectROSApi() {},
       rosApi: { setContext() {}, activateCoreMonitor: () => ({ dispose() {} }) },
@@ -259,7 +263,9 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
     "./ros/installer/install-ros": { promptInstallRosIfNeeded: async () => {} },
   }, true, windowsProcess);
   extension.outputChannel = { appendLine: text => logs.push(text) };
-  return { ...h, extension, context, get discoveries() { return h.discoveries; } };
+  return { ...h, extension, context, addFile: filename => { files.push(filename); loaded.addFile(filename); },
+    get refreshInstall() { return h.refreshInstall; },
+    get discoveries() { return h.discoveries; } };
 }
 
 async function activate(options = {}) {
@@ -424,6 +430,26 @@ test("full extension activation returns with build tasks while ROS sourcing is s
     release();
     await h.extension.activateEnvironment(h.context);
   }
+});
+
+test("install refresh discovers a first terminal build and propagates newly sourced interfaces", async () => {
+  const workspace = "C:\\new workspace";
+  const overlay = path.win32.join(workspace, "install", "setup.bat");
+  const python = path.win32.join(workspace, "install", "new_interfaces", "Lib", "site-packages");
+  const files = [cachedSetup];
+  const h = activationHarness({ workspace, files, configured: "lyrical", buildToolDetected: true,
+    source: async (script, base) => ({ ...base, ROS_VERSION: "2", ROS_DISTRO: "lyrical",
+      ...(script === overlay ? { PYTHONPATH: python, AMENT_PREFIX_PATH: path.win32.dirname(overlay) } : {}),
+    }),
+  });
+  await h.extension.activate(h.context);
+  await h.extension.activateEnvironment(h.context);
+  assert.equal(h.extension.env.PYTHONPATH, undefined);
+  h.addFile(overlay);
+  await h.refreshInstall();
+  assert.equal(h.extension.env.PYTHONPATH, python);
+  assert.equal(h.configRefreshes.at(-1).PYTHONPATH, python);
+  assert.ok(h.sourceCalls.some(call => call.script === overlay && call.baseEnv.ROS_DISTRO === "lyrical"));
 });
 
 for (const workspace of ["C:\\empty non-ROS workspace", undefined]) {
