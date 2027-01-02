@@ -32,7 +32,10 @@ describe('ROS C++ configuration refresh', () => {
         includeRoot = path.join(os.tmpdir(), 'rolling', 'include');
         replace(vscode.workspace, 'rootPath', workspace);
         replace(vscode.workspace, 'workspaceFolders', undefined);
-        replace(vscode.workspace, 'getConfiguration', () => ({ get: () => ['existing-python-path'] }));
+        replace(vscode.workspace, 'getConfiguration', () => ({
+            inspect: () => ({ defaultValue: [] }),
+            get: () => ['existing-python-path']
+        }));
         replace(ros, 'rosApi', {
             getIncludeDirs: async () => [includeRoot],
             getWorkspaceIncludeDirs: async () => [path.join(workspace, 'src')],

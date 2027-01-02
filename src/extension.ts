@@ -25,7 +25,7 @@ import * as install_ros from "./ros/installer/install-ros";
 
 import * as debug_manager from "./debugger/manager";
 import * as debug_utils from "./debugger/utils";
-import { registerRosShellTaskProvider } from "./build-tool/ros-shell";
+import { make as makeRosTask, registerRosShellTaskProvider } from "./build-tool/ros-shell";
 import { RosTestProvider } from "./test-provider/ros-test-provider";
 import { LaunchTreeDataProvider } from "./ros/launch-tree/launch-tree-provider";
 import { detectInstalledDistros, RosDistributionsProvider, selectInstalledDistro, showRosInstallationOptions, findRosInstallation, createRosDevContainer } from "./ros/ros-distributions-provider";
@@ -35,6 +35,7 @@ import { TopicTreeItem } from "./ros/topic-tree/topic-tree-item";
 import { TopicWebviewManager } from "./ros/ros2/topic-webview";
 import { buildInstallPrefixes, buildParentScripts, cleanBuildEnvironment, isWorkspaceInstall, RosBuildOptions, sameBuildScript } from "./ros/build-environment";
 import { watchWorkspaceInstall } from "./ros/workspace-install-watcher";
+import type { LaunchTreeItem } from "./ros/launch-tree/launch-tree-item";
 
 import * as mcp from "./mcp";
 
@@ -353,9 +354,11 @@ export async function activate(context: vscode.ExtensionContext) {
         config = updatedConfig;
     }));
 
-    vscode.commands.registerCommand(Commands.CreateTerminal, () => {
-        return ensureErrorMessageOnException(() => withRosEnvironment(context, () => ros_utils.createTerminal(context)));
-    });
+    ros_utils.registerTerminalProfile(context);
+    context.subscriptions.push(vscode.commands.registerCommand(Commands.CreateTerminal, () => {
+        return ensureErrorMessageOnException(async () =>
+            ros_utils.createTerminal(context, await ros_utils.prepareTerminalOptions()));
+    }));
 
     vscode.commands.registerCommand(Commands.GetDebugSettings, () => {
         ensureErrorMessageOnException(() => {
@@ -685,32 +688,38 @@ export async function activate(context: vscode.ExtensionContext) {
         });
     });
 
-    vscode.commands.registerCommand(Commands.LaunchTreeRun, async (item: any) => {
-        ensureErrorMessageOnException(async () => {
-            if (!item || !item.launchFilePath) {
-                return;
+    context.subscriptions.push(vscode.commands.registerCommand(Commands.LaunchTreeRun, (item?: LaunchTreeItem) => {
+        return ensureErrorMessageOnException(async () => {
+            if (!item?.launchFilePath) {
+                throw new Error("Select a launch file in the Robot pane to run.");
             }
-            // Delegate to existing roslaunch command
-            await vscode.commands.executeCommand(Commands.Roslaunch);
+            await prepareRosLaunchEnvironment();
+            const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(item.launchFilePath));
+            const task = makeRosTask(`Run ${path.basename(item.launchFilePath)}`, {
+                type: "ROS2", command: "ros2", args: ["launch", item.launchFilePath],
+            }, undefined, folder ?? vscode.TaskScope.Workspace);
+            await vscode.tasks.executeTask(task);
         });
-    });
+    }));
 
-    vscode.commands.registerCommand(Commands.LaunchTreeDebug, async (item: any) => {
-        ensureErrorMessageOnException(async () => {
-            if (!item || !item.launchFilePath) {
-                return;
+    context.subscriptions.push(vscode.commands.registerCommand(Commands.LaunchTreeDebug, (item?: LaunchTreeItem) => {
+        return ensureErrorMessageOnException(async () => {
+            if (!item?.launchFilePath) {
+                throw new Error("Select a launch file in the Robot pane to debug.");
             }
-            // Create debug configuration
+            await withRosEnvironment(context, () => prepareRosLaunchEnvironment());
+            const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(item.launchFilePath));
             const config: vscode.DebugConfiguration = {
                 type: 'ros2',
                 name: `Debug ${path.basename(item.launchFilePath)}`,
                 request: 'launch',
                 target: item.launchFilePath
             };
-            // Start debugging
-            await vscode.debug.startDebugging(undefined, config);
+            if (!await vscode.debug.startDebugging(folder, config)) {
+                throw new Error(`Failed to start debugging launch file: ${item.launchFilePath}`);
+            }
         });
-    });
+    }));
 
 
     // Register Colcon commands

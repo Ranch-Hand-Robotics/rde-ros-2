@@ -139,7 +139,8 @@ test("Linux retains standard bash/sh discovery and macOS prefers its cached Pixi
 // Exercise the real exported activation entry point, but never activate ROS,
 // run build tools, launch installers, or access the host's installations.
 function activationHarness({ files = [], configured = "", explicit = "", failExplicit = false,
-  workspace, source, probe, buildToolDetected = false, overlayText, platform = "win32" } = {}) {
+  workspace, source, probe, buildToolDetected = false, overlayText, platform = "win32",
+  executeTask, startDebugging } = {}) {
   // activate() changes ROS_DISTRO after loading; keep env live, not a snapshot.
   const windowsProcess = { ...process, platform, get env() { return process.env; } };
   const platformPath = platform === "win32" ? path.win32 : path.posix;
@@ -157,24 +158,37 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
   const logs = [];
   const statuses = [];
   const h = { sourced, sourceCalls, logs, statuses, discoveries: 0, panels: [], errors: [],
-    probes: [], registrations: [], activeProviders: new Set(), events: [], configRefreshes: [] };
+    probes: [], registrations: [], activeProviders: new Set(), events: [], configRefreshes: [],
+    commands: new Map(), terminalProfiles: [], terminals: [], terminalPreparations: [],
+    commandRequests: [], taskExecutions: [], debugSessions: [], taskDefinitions: [] };
   const config = { get: (key, fallback) => ({ distro: configured, rosSetupScript: explicit })[key] ?? fallback };
   const disposable = () => ({ dispose() {} });
   const context = { subscriptions: [], extensionPath: "C:\\fixture extension" };
   const vscode = {
     EventEmitter,
     workspace: { rootPath: workspace, workspaceFolders: workspace ? [{ uri: { fsPath: workspace } }] : undefined,
+      getWorkspaceFolder: () => workspace ? { uri: { fsPath: workspace } } : undefined,
       onDidChangeWorkspaceFolders: disposable, onDidCreateFiles: disposable, onDidDeleteFiles: disposable,
       onDidChangeConfiguration: disposable },
-    commands: { executeCommand: async () => {}, registerCommand: disposable },
+    Uri: { file: fsPath => ({ fsPath }) },
+    TaskScope: { Workspace: 2 },
+    commands: { executeCommand: async (...args) => { h.commandRequests.push(args); }, registerCommand: (name, callback) => {
+      h.commands.set(name, callback);
+      return disposable();
+    } },
     languages: { registerDocumentFormattingEditProvider: disposable },
     TaskGroup: { Build: "build", Test: "test" },
     window: {
+      showQuickPick: () => assert.fail("A selected launch file must not open a picker"),
       createTreeView: () => ({ visible: false, dispose() {}, onDidChangeCheckboxState: disposable, onDidChangeVisibility: disposable }),
       setStatusBarMessage: async message => { statuses.push(message); },
       showErrorMessage: async message => { h.errors.push(message); },
     },
     tasks: {
+      executeTask: async task => {
+        h.taskExecutions.push(task);
+        return executeTask ? executeTask(task) : { task };
+      },
       registerTaskProvider: (type, provider) => {
         h.events.push("register");
         const registration = { type, provider, disposed: false, dispose() {
@@ -187,6 +201,10 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
       },
       onDidEndTask: () => ({ dispose() {} }),
     },
+    debug: { startDebugging: async (folder, config) => {
+      h.debugSessions.push({ folder, config });
+      return startDebugging ? startDebugging(folder, config) : true;
+    } },
   };
   const colcon = loadWithMocks("../out/src/build-tool/colcon", {
     vscode,
@@ -234,6 +252,12 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
       detectInstalledDistros: async () => { h.discoveries++; return loaded.detectInstalledDistros(); },
     },
     "./ros/utils": {
+      registerTerminalProfile: terminalContext => { h.terminalProfiles.push(terminalContext); },
+      prepareTerminalOptions: async () => {
+        h.terminalPreparations.push("prepare");
+        return { name: "ROS 2", env: { ROS_VERSION: "2", ROS_DISTRO: "lyrical", CONDA_PREFIX: "C:\\Pixi" } };
+      },
+      createTerminal: (terminalContext, options) => { h.terminals.push({ terminalContext, options }); },
       getDistros: () => assert.fail("Must not use /opt/ros-only discovery"),
       getSetupScriptExtension: () => platform === "win32" ? ".bat" : ".bash",
       sourceSetupFile: async (script, baseEnv, failOnMissingSetup) => {
@@ -258,7 +282,14 @@ function activationHarness({ files = [], configured = "", explicit = "", failExp
       selectROSApi() {},
       rosApi: { setContext() {}, activateCoreMonitor: () => ({ dispose() {} }) },
     },
-    "./build-tool/ros-shell": { registerRosShellTaskProvider: () => [] },
+    "./build-tool/ros-shell": {
+      registerRosShellTaskProvider: () => [],
+      make: (name, definition, category, scope) => {
+        const task = { name, definition, scope };
+        h.taskDefinitions.push(task);
+        return task;
+      },
+    },
     "./debugger/manager": { registerRosDebugManager() {} },
     "./ros/installer/install-ros": { promptInstallRosIfNeeded: async () => {} },
   }, true, windowsProcess);
@@ -279,6 +310,97 @@ async function activate(options = {}) {
     if (previousDistro === undefined) { delete process.env.ROS_DISTRO; } else { process.env.ROS_DISTRO = previousDistro; }
   }
 }
+
+test("Create Terminal and profile registration are available without a configured ROS startup", async () => {
+  const h = activationHarness();
+  await h.extension.activate(h.context);
+  assert.deepEqual(h.terminalProfiles, [h.context]);
+  await h.commands.get("ROS2.createTerminal")();
+  assert.deepEqual(h.errors, []);
+  assert.equal(h.terminalPreparations.length, 1, "The command must prepare a fresh environment before creating a terminal");
+  assert.deepEqual(h.terminals, [{ terminalContext: h.context, options: {
+    name: "ROS 2", env: { ROS_VERSION: "2", ROS_DISTRO: "lyrical", CONDA_PREFIX: "C:\\Pixi" },
+  } }]);
+});
+
+for (const format of ["py", "xml", "yaml"]) {
+  for (const action of ["run", "debug"]) {
+    test(`launch pane ${action} uses the selected ${format} file without a picker`, async () => {
+      const workspace = "C:\\ROS user's & workspace!";
+      const selected = path.win32.join(workspace, "src", "robot", "launch", `selected.launch.${format}`);
+      const h = activationHarness({ workspace, files: [cachedSetup], configured: "lyrical" });
+      await h.extension.activate(h.context);
+      await h.extension.activateEnvironment(h.context);
+      h.commandRequests.length = 0;
+      h.sourceCalls.length = 0;
+      await h.commands.get(`ROS2.launchTree.${action}`)({ launchFilePath: selected });
+      assert.deepEqual(h.errors, []);
+      assert.deepEqual(h.commandRequests, [], "Do not delegate to the interactive launch command");
+      assert.ok(h.sourceCalls.length > 0, "The selected launch needs a fresh ROS environment");
+      if (action === "run") {
+        assert.equal(h.taskExecutions.length, 1);
+        assert.deepEqual(h.taskExecutions[0].definition, {
+          type: "ROS2", command: "ros2", args: ["launch", selected],
+        });
+        assert.deepEqual(h.taskExecutions[0].scope, { uri: { fsPath: workspace } });
+        assert.deepEqual(h.debugSessions, []);
+      } else {
+        assert.deepEqual(h.debugSessions, [{
+          folder: { uri: { fsPath: workspace } },
+          config: { type: "ros2", name: `Debug selected.launch.${format}`, request: "launch", target: selected },
+        }]);
+        assert.deepEqual(h.taskExecutions, []);
+      }
+    });
+  }
+}
+
+for (const action of ["run", "debug"]) {
+  test(`launch pane ${action} reports missing selections and setup failures without starting anything`, async () => {
+    const h = activationHarness();
+    await h.extension.activate(h.context);
+    for (const item of [undefined, {}, { launchFilePath: "" }]) {
+      await h.commands.get(`ROS2.launchTree.${action}`)(item);
+    }
+    assert.equal(h.errors.length, 3);
+    assert.ok(h.errors.every(message => /select.*launch file/i.test(message)));
+    await h.commands.get(`ROS2.launchTree.${action}`)({ launchFilePath: "C:\\robot\\selected.launch.py" });
+    assert.equal(h.errors.length, 4);
+    assert.deepEqual(h.taskExecutions, []);
+    assert.deepEqual(h.debugSessions, []);
+    assert.ok(!h.commandRequests.some(([command]) => command === "ROS2.roslaunch"));
+  });
+}
+
+for (const action of ["run", "debug"]) {
+  test(`launch pane ${action} awaits dispatch and reports dispatch failures`, async () => {
+    let reject;
+    const gate = new Promise((_, no) => { reject = no; });
+    const h = activationHarness({ workspace: "C:\\robot", files: [cachedSetup], configured: "lyrical",
+      executeTask: () => gate, startDebugging: () => gate });
+    await h.extension.activate(h.context);
+    await h.extension.activateEnvironment(h.context);
+    let settled = false;
+    const running = h.commands.get(`ROS2.launchTree.${action}`)({ launchFilePath: "C:\\robot\\selected.launch.py" })
+      .then(() => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    reject(new Error("Selected launch failed to start"));
+    await running;
+    assert.deepEqual(h.errors, ["Selected launch failed to start"]);
+  });
+}
+
+test("launch pane debug reports a debugger that refuses to start", async () => {
+  const h = activationHarness({ workspace: "C:\\robot", files: [cachedSetup], configured: "lyrical",
+    startDebugging: () => false });
+  await h.extension.activate(h.context);
+  await h.extension.activateEnvironment(h.context);
+  const selected = "C:\\robot\\selected.launch.py";
+  await h.commands.get("ROS2.launchTree.debug")({ launchFilePath: selected });
+  assert.deepEqual(h.errors, [`Failed to start debugging launch file: ${selected}`]);
+  assert.equal(h.debugSessions.length, 1);
+});
 
 test("activation uses cached setup even with configured distro and stale inherited ROS_DISTRO", async () => {
   const result = await activate({ files: [cachedSetup, globalSetup], configured: "lyrical", inherited: "jazzy" });

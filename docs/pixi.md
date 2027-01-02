@@ -135,6 +135,13 @@ Pixi release: Pixi supports falling back to `win-64` on Windows ARM64 for
 installation, shell activation and `pixi run`. Pixi itself may be ARM64 or x64;
 ROS Python, native libraries and workspace build targets must all remain x64.
 Install the x64 MSVC/SDK components described below, not ARM64-only tools.
+Generated Windows colcon tasks, package builds, and Test Explorer builds pass
+`--cmake-args -A x64` so Visual Studio targets x64 even on an ARM64 host.
+Custom colcon tasks and terminal commands are unchanged; when using the Visual
+Studio generator, add `-A x64` to their `--cmake-args` explicitly. Do not pass
+`-A` to Ninja; it uses the activated x64 compiler environment instead.
+If a workspace was already configured for ARM64, use a fresh build directory
+before rebuilding for x64; CMake cannot switch an existing build tree's platform.
 The installer still checks compiler prerequisites, solves dependencies before
 creating the ROS target, and requires the ROS runtime health checks to pass.
 A successful dependency solve alone does not establish emulation compatibility.

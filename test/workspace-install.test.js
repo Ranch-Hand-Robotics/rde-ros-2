@@ -188,8 +188,10 @@ test("resourced Python and C++ interfaces reach language settings without replac
       getConfiguration: (_section, resource) => {
         if (resource) { assert.equal(resource, folder); }
         return {
+          inspect: key => key === "python.analysis.extraPaths" ? { defaultValue: [] } : undefined,
           get: (key, fallback) => values.get(key) ?? fallback,
           update: async (key, value, target) => {
+            assert.equal(key, "python.analysis.extraPaths", "Never write the removed Python autocomplete setting");
             assert.equal(target, 3);
             await flush();
             writes.push(key);
@@ -216,14 +218,11 @@ test("resourced Python and C++ interfaces reach language settings without replac
   extension.env.PYTHONPATH = [underlay, python, ""].join(path.delimiter);
   prefixes.push(packagePrefix);
   await utils.createConfigFiles();
-  for (const [setting, userPath] of [
-    ["python.analysis.extraPaths", "user/python"], ["python.autoComplete.extraPaths", "user/autocomplete"],
-  ]) {
-    assert.deepEqual(values.get(setting), [userPath, underlay, path.relative(workspace, python)]);
-  }
-  assert.equal(writes.length, 2, "Refresh awaits both language-service configuration writes");
+  assert.deepEqual(values.get("python.analysis.extraPaths"), ["user/python", underlay, path.relative(workspace, python)]);
+  assert.deepEqual(values.get("python.autoComplete.extraPaths"), ["user/autocomplete"], "Leave legacy user settings untouched");
+  assert.deepEqual(writes, ["python.analysis.extraPaths"]);
   await utils.createConfigFiles();
-  assert.equal(writes.length, 2, "Repeated sourcing does not duplicate paths or rewrite settings");
+  assert.equal(writes.length, 1, "Repeated sourcing does not duplicate paths or rewrite settings");
   const content = await fs.readFile(filename, "utf8");
   const configurations = parse(content).configurations;
   assert.ok(content.includes("// User settings must survive"));
@@ -232,3 +231,32 @@ test("resourced Python and C++ interfaces reach language settings without replac
   assert.equal(configurations[1].compilerPath, "user/compiler");
   assert.deepEqual(configurations[1].defines, ["USER"]);
 });
+
+for (const inspection of [undefined, { workspaceFolderValue: ["orphaned/python"] }]) {
+  test(`Python paths are not written without a registered language-service setting (${inspection ? "orphaned value" : "absent"})`, async () => {
+    const logs = [];
+    const workspace = path.resolve("fixture workspace");
+    const utils = load("../out/src/ros/build-env-utils", {
+      vscode: {
+        ConfigurationTarget: { WorkspaceFolder: 3 },
+        workspace: {
+          workspaceFolders: [{ uri: { fsPath: workspace } }],
+          getConfiguration: () => ({
+            inspect: () => inspection,
+            get: (_key, fallback) => fallback,
+            update: () => assert.fail("An unregistered setting must not be written"),
+          }),
+        },
+      },
+      "../extension": { env: { PYTHONPATH: path.join(workspace, "install", "python") },
+        Commands: { UpdatePythonPath: "ROS2.updatePythonPath" },
+        outputChannel: { appendLine: message => logs.push(message) } },
+      "../telemetry-helper": { getReporter: () => ({ sendTelemetryCommand() {} }) },
+      "@ranchhandrobotics/rde-common": commonPaths,
+      "./ros": {},
+    });
+    await utils.updatePythonPath({});
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /python\.analysis\.extraPaths.*not registered/);
+  });
+}

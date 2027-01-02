@@ -15,6 +15,22 @@ You can access the following commands from the [Visual Studio Code command palle
 | ROS2: Toggle Colcon Ignore | Toggle whether a package should be ignored during colcon build. Available in the right-click context menu on folders. |
 | ROS2: Colcon Build This Package | Build only the selected package using `colcon build --packages-select`. Available in the right-click context menu on folders. |
 
+## ROS 2 Terminal
+
+Select **ROS 2** in the terminal's **+** dropdown, or run **ROS2: Create Terminal**.
+Both freshly source the selected ROS installation (including Pixi activation)
+and workspace overlays before opening the terminal. No workspace is required.
+You can also choose **ROS 2** under **Terminal: Select Default Profile**.
+
+ROS terminals use VS Code's selected default terminal profile, including its
+startup scripts and arguments. On Windows, they start with the complete activated
+Pixi, ROS, and x64 MSVC environment; `terminal.integrated.env.windows` overrides
+are not merged into that environment. Your shell startup scripts can still change
+PATH or activate another Python environment, so avoid overriding the selected ROS
+environment there. A Pixi prompt label is not required: in PowerShell, check
+`$env:CONDA_PREFIX`, `Get-Command python`, and `ros2 --help`.
+Setup failures are reported rather than opening an unsourced terminal.
+
 ## Colcon Build Features
 
 ### Ignoring Packages During Build

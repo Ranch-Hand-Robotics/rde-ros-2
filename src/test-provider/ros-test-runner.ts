@@ -333,7 +333,9 @@ export class RosTestRunner {
             '--event-handlers', 'console_cohesion+',
             '--base-paths', workspaceRoot,
             ...(process.platform === "win32" ? getColconIgnoreArgs() : []),
-            '--cmake-args', `-DCMAKE_BUILD_TYPE=${buildType}`
+            '--cmake-args',
+            ...(process.platform === "win32" ? ['-A', 'x64'] : []),
+            `-DCMAKE_BUILD_TYPE=${buildType}`
         ];
         
         return new Promise<NodeJS.ProcessEnv>((resolve, reject) => {

@@ -70,7 +70,7 @@ function harness(settings = {}) {
   };
   const platform = settings.platform ?? "win32";
   // All loaded consumers share a live fixture baseline, never the real process.env.
-  h.process = { ...process, platform, env: { ...(settings.hostEnv ?? {
+  h.process = { ...process, platform, arch: settings.arch ?? process.arch, env: { ...(settings.hostEnv ?? {
     Path: "C:\\host\\Scripts", ROS_DISTRO: "jazzy", SystemRoot: "C:\\Windows",
   }) } };
   const debugEnds = new FakeVsCodeEventEmitter();
@@ -190,7 +190,7 @@ function harness(settings = {}) {
       },
       getPackages: async () => { h.packageLists.push("getPackages"); return [{ name: "camera" }]; },
     },
-  }, platform);
+  }, platform, h.process);
   h.buildTool = loadWithMocks("../out/src/build-tool/build-tool", {
     vscode: h.vscode, "../extension": h.extension, "../telemetry-helper": {},
     "./colcon": h.colcon, "../vscode-utils": { getWorkspaceFolder: () => h.workspace },
@@ -290,6 +290,26 @@ for (const mode of ["task default install", "task --install-base", "task --insta
   });
 }
 
+for (const [platform, arch] of [["win32", "arm64"], ["win32", "x64"], ["linux", "arm64"], ["darwin", "arm64"]]) {
+  test(`${platform} ${arch}: generated builds target x64 only on Windows`, async () => {
+    const h = harness({ platform, arch });
+    const tasks = await new h.colcon.ColconProvider().provideTasks();
+    for (const buildType of ["Debug", "RelWithDebInfo"]) {
+      tasks.push(await h.colcon.makeColconPackageTask("camera", buildType));
+      await h.runner.buildTestExecutable("camera", buildType === "Debug");
+    }
+    for (const args of [...tasks.map(task => task.definition.args), ...h.spawns.map(spawn => spawn.args)]) {
+      const cmakeArgs = args.slice(args.indexOf("--cmake-args") + 1);
+      if (platform === "win32") {
+        assert.deepEqual(cmakeArgs.slice(0, 2), ["-A", "x64"]);
+        assert.equal(cmakeArgs.filter(arg => arg === "-A").length, 1);
+      } else {
+        assert.ok(!cmakeArgs.includes("-A"), "Non-Windows builds must retain their native architecture");
+      }
+    }
+  });
+}
+
 test("provider discovery, package tasks, registration and resolution never check or prompt before open", async () => {
   const h = harness();
   assert.equal(await h.buildTool.determineBuildTool(h.workspace), true);
@@ -320,7 +340,7 @@ test("provider discovery, package tasks, registration and resolution never check
     const task = await h.colcon.makeColconPackageTask("my_camera", buildType);
     assert.ok(task.execution instanceof h.vscode.CustomExecution);
     assert.equal(task.group, h.vscode.TaskGroup.Build);
-    assert.deepEqual(task.definition.args.slice(-4), ["--packages-up-to", "my_camera", "--cmake-args", `-DCMAKE_BUILD_TYPE=${buildType}`]);
+    assert.deepEqual(task.definition.args.slice(-6), ["--packages-up-to", "my_camera", "--cmake-args", "-A", "x64", `-DCMAKE_BUILD_TYPE=${buildType}`]);
     assert.ok(!task.definition.args.includes("--packages-select"));
     await terminal(task);
   }
@@ -744,7 +764,7 @@ test("Test Explorer waits for activation and rereads the host baseline independe
     assert.equal(spawn.command, "colcon");
     assert.deepEqual(spawn.args, ["build", "--merge-install", "--packages-up-to", "camera & lidar",
       "--event-handlers", "console_cohesion+", "--base-paths", h.workspace,
-      "--cmake-args", `-DCMAKE_BUILD_TYPE=${debug ? "Debug" : "RelWithDebInfo"}`]);
+      "--cmake-args", "-A", "x64", `-DCMAKE_BUILD_TYPE=${debug ? "Debug" : "RelWithDebInfo"}`]);
     assert.equal(spawn.options.env, activated);
     assert.equal(h.preparations.at(-1), activated);
     assert.deepEqual(h.preparationOptions.at(-1), { cwd: h.workspace });
@@ -1076,7 +1096,7 @@ for (const debug of [false, true]) {
     assert.equal(build.command, "colcon");
     assert.deepEqual(build.args, ["build", "--merge-install", "--packages-up-to", "camera",
       "--event-handlers", "console_cohesion+", "--base-paths", h.workspace,
-      "--cmake-args", `-DCMAKE_BUILD_TYPE=${debug ? "Debug" : "RelWithDebInfo"}`]);
+      "--cmake-args", "-A", "x64", `-DCMAKE_BUILD_TYPE=${debug ? "Debug" : "RelWithDebInfo"}`]);
     assert.equal(build.options.env, prepared);
     assert.equal(build.options.cwd, h.workspace);
     assert.notEqual(runtime, prepared);

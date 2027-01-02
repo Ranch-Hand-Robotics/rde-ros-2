@@ -28,7 +28,6 @@ async function exists(filePath: string): Promise<boolean> {
     }
 }
 
-const PYTHON_AUTOCOMPLETE_PATHS = "python.autoComplete.extraPaths";
 const PYTHON_ANALYSIS_PATHS = "python.analysis.extraPaths";
 
 /**
@@ -150,7 +149,7 @@ export async function updatePythonPath(context: vscode.ExtensionContext) {
 }
 
 /**
- * Updates the python autocomplete path to support ROS.
+ * Updates Python language-service paths to support ROS.
  */
 async function updatePythonPaths(preserveExisting = false): Promise<void> {
     const pythonPaths: string[] = extension.env?.PYTHONPATH?.split(path.delimiter) ?? [];
@@ -161,12 +160,14 @@ async function updatePythonPaths(preserveExisting = false): Promise<void> {
             .filter(p => p.trim() !== "")
             .map(p => makeWorkspaceRelative(p, folder.fsPath));
         const config = vscode.workspace.getConfiguration(undefined, folder);
-        for (const setting of [PYTHON_AUTOCOMPLETE_PATHS, PYTHON_ANALYSIS_PATHS]) {
-            const existing = config.get<string[]>(setting, []);
-            const updated = [...new Set(preserveExisting ? [...existing, ...relativePaths] : relativePaths)];
-            if (JSON.stringify(existing) !== JSON.stringify(updated)) {
-                await config.update(setting, updated, vscode.ConfigurationTarget.WorkspaceFolder);
-            }
+        if (config.inspect<string[]>(PYTHON_ANALYSIS_PATHS)?.defaultValue === undefined) {
+            extension.outputChannel.appendLine(`Skipping Python path update: ${PYTHON_ANALYSIS_PATHS} is not registered. Install or enable Pylance to configure ROS Python IntelliSense.`);
+            continue;
+        }
+        const existing = config.get<string[]>(PYTHON_ANALYSIS_PATHS, []);
+        const updated = [...new Set(preserveExisting ? [...existing, ...relativePaths] : relativePaths)];
+        if (JSON.stringify(existing) !== JSON.stringify(updated)) {
+            await config.update(PYTHON_ANALYSIS_PATHS, updated, vscode.ConfigurationTarget.WorkspaceFolder);
         }
     }
 }

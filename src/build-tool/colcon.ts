@@ -22,7 +22,8 @@ async function makeColcon(name: string, command: string, verb: string, args: str
         installType = '--merge-install';
     }
 
-    const baseArgs = [verb, installType, '--event-handlers', 'console_cohesion+', '--base-paths', vscode.workspace.rootPath, `--cmake-args`, ...args];
+    const baseArgs = [verb, installType, '--event-handlers', 'console_cohesion+', '--base-paths', vscode.workspace.rootPath,
+        '--cmake-args', ...(process.platform === "win32" ? ['-A', 'x64'] : []), ...args];
     
     // Task discovery must work before ROS/colcon is installed or activated.
     const ignored = Object.entries(colconUtils.getColconIgnoreConfig())
@@ -100,6 +101,7 @@ export async function makeColconPackageTask(packageName: string, buildType: stri
         packageName,
         ...(process.platform === "win32" ? colconUtils.getColconIgnoreArgs() : []),
         '--cmake-args',
+        ...(process.platform === "win32" ? ['-A', 'x64'] : []),
         `-DCMAKE_BUILD_TYPE=${buildType}`
     ];
 

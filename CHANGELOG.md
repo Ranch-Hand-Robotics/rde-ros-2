@@ -5,14 +5,21 @@ All notable changes to the Robot Developer Extensions for ROS 2 are documented i
 ## [Unreleased]
 
 ### Added
+- **ROS 2** terminal profile in the new-terminal dropdown, sharing fresh Pixi/ROS setup with **ROS2: Create Terminal**.
 - ROS 2 installs default to a full environment: `desktop_full`, xacro, joint_state_publisher, joint_state_publisher_gui, ros2_control, ros2_controllers, ros_gz, the Gazebo ros2_control plugin, twist_mux, and rqt_robot_steering
 - `ROS2.installProfile` (`full` or `desktop`). `desktop` keeps the smaller desktop metapackage plus xacro
 
 ### Changed
+- ROS terminals use VS Code's default terminal profile and startup scripts, with the prepared Pixi/ROS environment.
 - Humble on RoboStack win-64 installs `gazebo_ros2_control` because `gz_ros2_control` is not published for that platform. Humble on Ubuntu arm64 omits `gazebo_ros2_control` because that deb is amd64-only
+- Generated Windows colcon tasks, package builds, and Test Explorer builds explicitly target x64 with Visual Studio, including on ARM64 hosts.
 
 ### Security
 - Update build/test dependencies to address Windows command injection in `cross-spawn` and unsafe serialization in `serialize-javascript`.
+
+### Fixed
+- Stop writing the removed `python.autoComplete.extraPaths` setting during startup; update registered `python.analysis.extraPaths` only.
+- Launch pane Run and Debug use the selected launch file directly, with fresh ROS setup and no launch-file picker.
 
 ## [1.3.0] - 2026-03-03
 

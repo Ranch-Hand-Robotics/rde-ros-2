@@ -99,12 +99,45 @@ export async function getDistros(): Promise<string[]> {
 /**
  * Creates and shows a ROS-sourced terminal.
  */
-export function createTerminal(context: vscode.ExtensionContext): vscode.Terminal {
+export function createTerminal(context: vscode.ExtensionContext, options: vscode.TerminalOptions = terminalOptions(extension.env)): vscode.Terminal {
     const reporter = telemetry.getReporter();
     reporter.sendTelemetryCommand(extension.Commands.CreateTerminal);
 
-    const terminal = vscode.window.createTerminal({ name: 'ros2', env: extension.env })
+    const terminal = vscode.window.createTerminal(options);
     terminal.show();
 
     return terminal;
+}
+
+function terminalOptions(env: NodeJS.ProcessEnv): vscode.TerminalOptions {
+    if (env?.ROS_VERSION !== "2" || !env.ROS_DISTRO) {
+        throw new Error("No ROS 2 environment is configured. Use ROS2: Find ROS or select an installed distribution.");
+    }
+    return {
+        name: "ROS 2",
+        env: { ...env },
+        ...(process.platform === "win32" ? { strictEnv: true } : {}),
+    };
+}
+
+export async function prepareTerminalOptions(): Promise<vscode.TerminalOptions> {
+    return terminalOptions(await extension.prepareRosLaunchEnvironment());
+}
+
+export function registerTerminalProfile(context: vscode.ExtensionContext): void {
+    context.subscriptions.push(vscode.window.registerTerminalProfileProvider("ROS2.terminal", {
+        provideTerminalProfile: async token => {
+            if (token.isCancellationRequested) { return undefined; }
+            try {
+                const options = await prepareTerminalOptions();
+                if (token.isCancellationRequested) { return undefined; }
+                return new vscode.TerminalProfile(options);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                extension.outputChannel.appendLine(`Failed to create ROS 2 terminal: ${message}`);
+                void vscode.window.showErrorMessage(message);
+                throw error;
+            }
+        },
+    }));
 }
